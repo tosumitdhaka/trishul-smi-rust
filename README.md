@@ -136,6 +136,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Symlink-escaped path containment, TOCTOU-safe bounded reads, nested ZIP budgets, and SSRF IP/DNS pinning
 - Minimum Supported Rust Version (MSRV): **1.88** (Rust 2024 edition)
 
+## Benchmarks
+
+Median wall-clock time (ms, lower is faster; cache disabled) on 2 × Intel Xeon 6985P-C (`rustc 1.100.1`, `Python 3.11.2`):
+
+| Tool / Mode | 1 MIB (25 obj) | 10 MIBs (250 obj) | 50 MIBs (2,500 obj) | Real-World Bundle (`IF-MIB`, `SNMPv2-MIB`, `IPV6-TC`, `TEST-E2E-MIB`) |
+| --- | ---: | ---: | ---: | ---: |
+| **`trishul-smi-rust` (resolve-only, 1t)** | **0.21 ms** | **0.99 ms** | **9.18 ms** | **1.54 ms** |
+| **`trishul-smi-rust` (compile JSON, 1t)** | 0.40 ms | 2.54 ms | 19.99 ms | 3.19 ms |
+| `mib-rs 0.10.0` (resolve-only, 1t) | 1.01 ms | 3.11 ms | 25.24 ms | 3.50 ms |
+| `snmp-mib 0.1.0` (OID/name only) | 0.34 ms | 1.32 ms | 10.68 ms | *Parse error* |
+| Python `trishul-smi 0.6.1` (compile JSON) | 4.47 ms | 31.51 ms | 267.85 ms | 30.54 ms |
+| `pysnmp 7.1.32` (`.py` load only) | 23.09 ms | 52.04 ms | 324.14 ms | 39.19 ms |
+| `pysmi 2.0.1` (`JsonCodeGen`) | 214.71 ms | 258.21 ms | 742.93 ms | 276.06 ms |
+| `pysmi 2.0.1` (`PySnmpCodeGen`) | 269.55 ms | 730.16 ms | 2,991.56 ms | 517.59 ms |
+
+Cold CLI (`tsmi compile --cache-dir ""`): **1.93 ms** (Rust) vs **236.68 ms** (Python `0.6.1`) on 1 MIB (**122.6× faster**). See [docs/benchmarks.md](docs/benchmarks.md) for full methodology, all 5 corpora, and scope notes.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
