@@ -69,10 +69,7 @@ fn scan_ident(bytes: &[u8], pos: usize) -> Option<(&[u8], usize)> {
     Some((&bytes[pos..end], end))
 }
 
-/// Extracts the declared ASN.1/SMI module name if `source` begins with
-/// `<ModuleName> DEFINITIONS ::= BEGIN`.
-#[must_use]
-pub fn extract_declared_module_name(source: &str) -> Option<String> {
+fn extract_declared_module_name_bytes(source: &str) -> Option<&[u8]> {
     let bytes = source.as_bytes();
     if bytes.is_empty() || bytes.contains(&0) {
         return None;
@@ -119,17 +116,25 @@ pub fn extract_declared_module_name(source: &str) -> Option<String> {
     pos = skip_trivia(bytes, pos + 3);
     let (kw_begin, _) = scan_ident(bytes, pos)?;
     if kw_begin == b"BEGIN" {
-        Some(String::from_utf8_lossy(mod_name).into_owned())
+        Some(mod_name)
     } else {
         None
     }
+}
+
+/// Extracts the declared ASN.1/SMI module name if `source` begins with
+/// `<ModuleName> DEFINITIONS ::= BEGIN`.
+#[must_use]
+pub fn extract_declared_module_name(source: &str) -> Option<String> {
+    extract_declared_module_name_bytes(source)
+        .map(|mod_name| String::from_utf8_lossy(mod_name).into_owned())
 }
 
 /// Fast, zero-allocation structural check determining whether `source` begins with
 /// an ASN.1/SMI module header (`<ModuleName> DEFINITIONS ::= BEGIN`).
 #[must_use]
 pub fn is_mib_source(source: &str) -> bool {
-    extract_declared_module_name(source).is_some()
+    extract_declared_module_name_bytes(source).is_some()
 }
 
 /// Inspects the leading bytes of `path` to determine whether it is an SMI MIB file.
@@ -167,7 +172,12 @@ pub fn detect_dialect(source: &str) -> MibLanguage {
     let mut lexer = Lexer::from_source(source);
     let mut saw_smiv1 = false;
 
-    while let Ok(Some(tok)) = lexer.next_token() {
+    loop {
+        let tok = match lexer.next_token() {
+            Ok(Some(tok)) => tok,
+            Ok(None) => break,
+            Err(_) => continue,
+        };
         match tok.kind {
             TokenKind::Keyword(
                 Keyword::ModuleIdentity
@@ -244,5 +254,19 @@ mod tests {
 
         let v2 = "MY-V2-MIB DEFINITIONS ::= BEGIN\nIMPORTS MODULE-IDENTITY FROM SNMPv2-SMI;\nmyMod MODULE-IDENTITY ::= { 1 }\nEND\n";
         assert_eq!(detect_dialect(v2), MibLanguage::SmiV2);
+    }
+
+    #[test]
+    fn detect_dialect_recovers_past_lexer_errors() {
+        // Contains an SMIv1 indicator (ACCESS) followed by lexer errors (lone `-`, `@`, invalid hex),
+        // then an SMIv2 indicator (MODULE-IDENTITY). Must still classify as SMIv2 without hanging.
+        let malformed_v2 = "\
+MALFORMED-V2 DEFINITIONS ::= BEGIN
+-- stray tokens before SMIv2 marker
+ACCESS - @ 'XYZ'H
+myMod MODULE-IDENTITY ::= { 1 }
+END
+";
+        assert_eq!(detect_dialect(malformed_v2), MibLanguage::SmiV2);
     }
 }

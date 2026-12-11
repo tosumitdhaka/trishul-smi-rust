@@ -543,3 +543,120 @@ fn rich_parse_error_excerpts_and_hints_on_missing_assign_and_end() {
         other => unreachable!("expected Parse error, got {other:?}"),
     }
 }
+
+#[test]
+fn records_duplicate_enum_and_bits_labels_with_provenance() {
+    let src = r#"
+DUP-ENUM-MIB DEFINITIONS ::= BEGIN
+IMPORTS
+    OBJECT-TYPE FROM SNMPv2-SMI
+    TEXTUAL-CONVENTION FROM SNMPv2-TC;
+
+MyFlags ::= TEXTUAL-CONVENTION
+    STATUS current
+    DESCRIPTION "Flags with duplicate bit label."
+    SYNTAX BITS { flagA(0), flagB(1), flagA(2) }
+
+dupObj OBJECT-TYPE
+    SYNTAX INTEGER { up(1), down(2), up(3) }
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "Object with duplicate enum label."
+    ::= { iso 1 }
+END
+"#;
+    let module = parse_mib(src, CompileMode::Strict).unwrap();
+    assert_eq!(module.duplicate_enum_labels.len(), 2);
+
+    let first = &module.duplicate_enum_labels[0];
+    assert_eq!(first.owner, "MyFlags");
+    assert_eq!(first.label, "flagA");
+    assert_eq!(first.first_value, 0);
+    assert_eq!(first.duplicate_value, 2);
+    assert!(first.span.is_some());
+
+    let second = &module.duplicate_enum_labels[1];
+    assert_eq!(second.owner, "dupObj");
+    assert_eq!(second.label, "up");
+    assert_eq!(second.first_value, 1);
+    assert_eq!(second.duplicate_value, 3);
+    assert!(second.span.is_some());
+
+    // BTreeMap retains the last inserted value without changing its type.
+    assert_eq!(module.objects["dupObj"].enums.get("up"), Some(&3));
+    assert_eq!(module.objects["dupObj"].enums.get("down"), Some(&2));
+
+    // Clean MIB records no duplicates and round-trips cleanly through JSON.
+    let clean_src = "CLEAN-MIB DEFINITIONS ::= BEGIN\na OBJECT IDENTIFIER ::= { iso 1 }\nEND\n";
+    let clean = parse_mib(clean_src, CompileMode::Strict).unwrap();
+    assert_eq!(clean.duplicate_enum_labels, Vec::new());
+    let json = serde_json::to_string(&clean).unwrap();
+    let decoded: trishul_smi::MibModule = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded, clean);
+}
+
+#[test]
+fn parses_smiv1_multi_token_index_types() {
+    let src = r#"
+SMIV1-IDX-MIB DEFINITIONS ::= BEGIN
+IMPORTS
+    OBJECT-TYPE FROM RFC-1212;
+
+myEntry OBJECT-TYPE
+    SYNTAX INTEGER
+    ACCESS not-accessible
+    STATUS mandatory
+    DESCRIPTION "SMIv1 row with built-in IndexTypes."
+    INDEX { OCTET STRING, OBJECT IDENTIFIER, INTEGER (1..10), IMPLIED ifIndex }
+    ::= { iso 1 }
+END
+"#;
+    let module = parse_mib(src, CompileMode::Strict).unwrap();
+    let entry = &module.objects["myEntry"];
+    assert_eq!(entry.index.len(), 4);
+    assert_eq!(entry.index[0].object, "OCTET STRING");
+    assert!(!entry.index[0].implied);
+    assert_eq!(entry.index[1].object, "OBJECT IDENTIFIER");
+    assert!(!entry.index[1].implied);
+    assert_eq!(entry.index[2].object, "INTEGER");
+    assert!(!entry.index[2].implied);
+    assert_eq!(entry.index[3].object, "ifIndex");
+    assert!(entry.index[3].implied);
+
+    // Primitive keywords must not pollute referenced_symbols, while object names must be recorded.
+    assert!(module.referenced_symbols.contains("ifIndex"));
+    for primitive in [
+        "OCTET",
+        "STRING",
+        "OCTET STRING",
+        "OBJECT",
+        "IDENTIFIER",
+        "OBJECT IDENTIFIER",
+        "INTEGER",
+    ] {
+        assert!(
+            !module.referenced_symbols.contains(primitive),
+            "primitive keyword {primitive:?} should not be in referenced_symbols"
+        );
+    }
+}
+
+#[test]
+fn rejects_truncated_textual_convention_before_syntax() {
+    let src = r#"
+TRUNC-TC-MIB DEFINITIONS ::= BEGIN
+MyTruncTC ::= TEXTUAL-CONVENTION
+    STATUS current
+    DESCRIPTION "Missing SYNTAX before EOF"
+"#;
+    let err = parse_mib(src, CompileMode::Strict).unwrap_err();
+    match err {
+        TrishulError::Parse {
+            token, expected, ..
+        } => {
+            assert_eq!(token, "<EOF>");
+            assert_eq!(expected, vec!["SYNTAX".to_owned()]);
+        }
+        other => unreachable!("expected Parse error, got {other:?}"),
+    }
+}

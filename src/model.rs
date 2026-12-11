@@ -96,6 +96,22 @@ pub struct Constraint {
     pub data: serde_json::Value,
 }
 
+/// Provenance record for a duplicate enum or `BITS` label encountered during parsing.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DuplicateEnumLabel {
+    /// Name of the enclosing object, textual convention, or type assignment.
+    pub owner: String,
+    /// Duplicated enum or `BITS` label name.
+    pub label: String,
+    /// Value of the earlier occurrence of `label`.
+    pub first_value: i64,
+    /// Value of the duplicate occurrence of `label`.
+    pub duplicate_value: i64,
+    /// Source byte span of the duplicate label token, if available.
+    #[serde(default)]
+    pub span: Option<Span>,
+}
+
 /// A parsed MIB object, OID assignment, notification, or trap definition.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MibObject {
@@ -218,6 +234,9 @@ pub struct MibModule {
     pub macro_body_symbols: BTreeSet<String>,
     /// Symbols referenced across object/type clauses for linter checks.
     pub referenced_symbols: BTreeSet<String>,
+    /// Duplicate enum or `BITS` labels recorded during parsing for semantic linting.
+    #[serde(default)]
+    pub duplicate_enum_labels: Vec<DuplicateEnumLabel>,
 }
 
 /// Resolved import closure across all loaded modules.

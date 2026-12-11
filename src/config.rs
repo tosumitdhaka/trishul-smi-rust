@@ -97,6 +97,18 @@ impl CompilerConfig {
                 reason: "must be greater than zero".to_owned(),
             });
         }
+        if self.poll_interval.is_zero() {
+            return Err(TrishulError::InvalidConfig {
+                field: "poll_interval".to_owned(),
+                reason: "must be greater than zero".to_owned(),
+            });
+        }
+        if self.jobs == Some(0) {
+            return Err(TrishulError::InvalidConfig {
+                field: "jobs".to_owned(),
+                reason: "must be greater than zero".to_owned(),
+            });
+        }
         for src in &self.sources {
             validate_source_url(src)?;
         }
@@ -191,29 +203,35 @@ pub fn validate_url(url: &str) -> Result<(), TrishulError> {
             reason: "URL must not be empty".to_owned(),
         });
     }
-    if url
-        .bytes()
-        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-    {
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(TrishulError::InvalidUrl {
             url: url.to_owned(),
             reason: "URL must not contain whitespace or control characters".to_owned(),
         });
     }
 
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .ok_or_else(|| TrishulError::InvalidUrl {
+    let rest = if url.len() >= 8 && url.as_bytes()[..8].eq_ignore_ascii_case(b"https://") {
+        &url[8..]
+    } else if url.len() >= 7 && url.as_bytes()[..7].eq_ignore_ascii_case(b"http://") {
+        &url[7..]
+    } else {
+        return Err(TrishulError::InvalidUrl {
             url: url.to_owned(),
             reason: "URL scheme must be 'http' or 'https'".to_owned(),
-        })?;
+        });
+    };
 
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() {
         return Err(TrishulError::InvalidUrl {
             url: url.to_owned(),
             reason: "URL must include a non-empty host".to_owned(),
+        });
+    }
+    if authority.contains('\\') {
+        return Err(TrishulError::InvalidUrl {
+            url: url.to_owned(),
+            reason: "URL authority must not contain backslashes".to_owned(),
         });
     }
     if authority.contains('@') {
@@ -230,6 +248,12 @@ pub fn validate_url(url: &str) -> Result<(), TrishulError> {
                 reason: "unclosed IPv6 bracket in host".to_owned(),
             });
         };
+        if inner.contains('[') || inner.contains(']') {
+            return Err(TrishulError::InvalidUrl {
+                url: url.to_owned(),
+                reason: "malformed brackets in host".to_owned(),
+            });
+        }
         if !after.is_empty() {
             validate_port(url, after)?;
         }
@@ -241,7 +265,7 @@ pub fn validate_url(url: &str) -> Result<(), TrishulError> {
         authority
     };
 
-    if host.is_empty() || host == "." || host == ".." {
+    if host.is_empty() || host == "." || host == ".." || host.contains('[') || host.contains(']') {
         return Err(TrishulError::InvalidUrl {
             url: url.to_owned(),
             reason: "URL must include a valid host".to_owned(),
@@ -258,6 +282,12 @@ fn validate_port(url: &str, colon_port: &str) -> Result<(), TrishulError> {
             url: url.to_owned(),
             reason: "unexpected characters after host".to_owned(),
         })?;
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(TrishulError::InvalidUrl {
+            url: url.to_owned(),
+            reason: format!("invalid port '{port_str}'"),
+        });
+    }
     let port: u16 = port_str.parse().map_err(|_| TrishulError::InvalidUrl {
         url: url.to_owned(),
         reason: format!("invalid port '{port_str}'"),
@@ -413,11 +443,57 @@ mod tests {
             Err(TrishulError::InvalidConfig { .. })
         ));
 
+        let mut zero_poll = cfg.clone();
+        zero_poll.poll_interval = Duration::ZERO;
+        assert!(matches!(
+            zero_poll.validate(),
+            Err(TrishulError::InvalidConfig { ref field, .. }) if field == "poll_interval"
+        ));
+
+        let mut zero_jobs = cfg.clone();
+        zero_jobs.jobs = Some(0);
+        assert!(matches!(
+            zero_jobs.validate(),
+            Err(TrishulError::InvalidConfig { ref field, .. }) if field == "jobs"
+        ));
+
+        let mut valid_jobs = cfg.clone();
+        valid_jobs.jobs = Some(4);
+        assert!(valid_jobs.validate().is_ok());
+
         let mut bad_source = cfg;
         bad_source.sources = vec!["https://example.com/missing-placeholder".to_owned()];
         assert!(matches!(
             bad_source.validate(),
             Err(TrishulError::InvalidUrl { .. })
         ));
+    }
+
+    #[test]
+    fn url_validation_audit_regressions() {
+        // Case-insensitive HTTP/HTTPS schemes must be accepted.
+        assert!(validate_url("HTTPS://example.com/mibs/@mib@").is_ok());
+        assert!(validate_url("Http://example.com:8080/mibs/@mib@").is_ok());
+        assert!(validate_url("hTtPs://[::1]:443/mibs/@mib@").is_ok());
+
+        // Reject signed ports (+80), empty ports, Unicode whitespace, backslashes in authority,
+        // and unbracketed brackets in host.
+        for bad in [
+            "http://example.com:+80/mibs/@mib@",
+            "https://[::1]:+443/mibs/@mib@",
+            "http://example.com:/mibs/@mib@",
+            "https://example.com/\u{00A0}mibs/@mib@",
+            "https://example.com/\u{2003}mibs/@mib@",
+            "https://example.com\\evil.com/@mib@",
+            "https://example.com]/@mib@",
+            "https://example.com]:8080/@mib@",
+            "https://exa[mple.com/@mib@",
+            "https://[[::1]]/@mib@",
+        ] {
+            assert!(
+                matches!(validate_url(bad), Err(TrishulError::InvalidUrl { .. })),
+                "expected invalid URL: {bad:?}"
+            );
+        }
     }
 }

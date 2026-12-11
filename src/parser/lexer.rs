@@ -696,6 +696,7 @@ impl<'a> Lexer<'a> {
             }
             Ok(TokenKind::Number)
         } else {
+            self.pos += 1;
             Err(self.parse_error(
                 line,
                 column,
@@ -766,6 +767,7 @@ impl<'a> Lexer<'a> {
         let mut cursor = start + 1;
         while cursor < self.src.len() {
             let Some(rel) = memchr(b'"', &self.src[cursor..]) else {
+                self.pos = start + 1;
                 return Err(self.parse_error(
                     line,
                     column,
@@ -790,6 +792,7 @@ impl<'a> Lexer<'a> {
             return Ok(TokenKind::StringLiteral);
         }
 
+        self.pos = start + 1;
         Err(self.parse_error(
             line,
             column,
@@ -806,6 +809,7 @@ impl<'a> Lexer<'a> {
         column: usize,
     ) -> Result<TokenKind, TrishulError> {
         let Some(rel) = memchr(b'\'', &self.src[start + 1..]) else {
+            self.pos = start + 1;
             return Err(self.parse_error(
                 line,
                 column,
@@ -816,6 +820,7 @@ impl<'a> Lexer<'a> {
         };
         let close = start + 1 + rel;
         let Some(&suffix) = self.src.get(close + 1) else {
+            self.pos = close + 1;
             return Err(self.parse_error(
                 line,
                 column,
@@ -824,22 +829,50 @@ impl<'a> Lexer<'a> {
                 Some("hex/binary string literal missing H/B suffix".to_owned()),
             ));
         };
+        let inner = &self.src[start + 1..close];
         match suffix {
             b'H' | b'h' => {
                 self.pos = close + 2;
+                if !inner
+                    .iter()
+                    .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace())
+                {
+                    return Err(self.parse_error(
+                        line,
+                        column,
+                        decode_bytes_lossy(&self.src[start..=close + 1]).into_owned(),
+                        vec!["hexadecimal digits (0-9, A-F)".to_owned()],
+                        Some("invalid digit in hexadecimal string literal".to_owned()),
+                    ));
+                }
                 Ok(TokenKind::HexString)
             }
             b'B' | b'b' => {
                 self.pos = close + 2;
+                if !inner
+                    .iter()
+                    .all(|b| matches!(b, b'0' | b'1') || b.is_ascii_whitespace())
+                {
+                    return Err(self.parse_error(
+                        line,
+                        column,
+                        decode_bytes_lossy(&self.src[start..=close + 1]).into_owned(),
+                        vec!["binary digits (0 or 1)".to_owned()],
+                        Some("invalid digit in binary string literal".to_owned()),
+                    ));
+                }
                 Ok(TokenKind::BinString)
             }
-            _ => Err(self.parse_error(
-                line,
-                column,
-                decode_bytes_lossy(&self.src[start..=close + 1]).into_owned(),
-                vec!["'H' or 'B' suffix".to_owned()],
-                Some("expected 'H' (hex) or 'B' (binary) after closing quote".to_owned()),
-            )),
+            _ => {
+                self.pos = close + 1;
+                Err(self.parse_error(
+                    line,
+                    column,
+                    decode_bytes_lossy(&self.src[start..=close + 1]).into_owned(),
+                    vec!["'H' or 'B' suffix".to_owned()],
+                    Some("expected 'H' (hex) or 'B' (binary) after closing quote".to_owned()),
+                ))
+            }
         }
     }
 
@@ -945,5 +978,38 @@ mod tests {
         let mut lexer = Lexer::new(src);
         let err = lexer.tokenize().unwrap_err();
         assert!(matches!(err, TrishulError::Parse { line: 1, .. }));
+    }
+
+    #[test]
+    fn validates_radix_string_digits() {
+        let valid = b"'0A1f 2B'H '0101 1010'b ''H ''B";
+        let mut lexer = Lexer::new(valid);
+        let tokens = lexer.tokenize().unwrap();
+        assert_eq!(tokens.len(), 4);
+        assert_eq!(tokens[0].kind, TokenKind::HexString);
+        assert_eq!(tokens[1].kind, TokenKind::BinString);
+        assert_eq!(tokens[2].kind, TokenKind::HexString);
+        assert_eq!(tokens[3].kind, TokenKind::BinString);
+
+        for invalid in [b"'XYZ'H".as_slice(), b"'0G'h", b"'123'B", b"'012'b"] {
+            let mut lex = Lexer::new(invalid);
+            let err = lex.tokenize().unwrap_err();
+            assert!(
+                matches!(err, TrishulError::Parse { .. }),
+                "expected Parse error for {:?}",
+                String::from_utf8_lossy(invalid)
+            );
+        }
+    }
+
+    #[test]
+    fn lone_minus_advances_without_infinite_loop() {
+        let mut lexer = Lexer::from_source("- foo");
+        let first = lexer.next_token();
+        assert!(matches!(first, Err(TrishulError::Parse { .. })));
+        let second = lexer.next_token().unwrap().unwrap();
+        assert_eq!(second.kind, TokenKind::Ident);
+        assert_eq!(second.raw, b"foo");
+        assert!(lexer.next_token().unwrap().is_none());
     }
 }

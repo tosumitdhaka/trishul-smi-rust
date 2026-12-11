@@ -12,8 +12,8 @@ use serde_json::json;
 
 use crate::error::TrishulError;
 use crate::model::{
-    CompileMode, Constraint, IndexItem, MibModule, MibObject, MibType, Revision, Span,
-    ValidationResult,
+    CompileMode, Constraint, DuplicateEnumLabel, IndexItem, MibModule, MibObject, MibType,
+    Revision, Span, ValidationResult,
 };
 use crate::parser::diagnostics::{
     ParseErrorBuilder, hint_missing_assign, hint_missing_end, hint_permissive_descriptor,
@@ -567,7 +567,7 @@ impl<'a> Parser<'a> {
             _ => {
                 // Handle SMIv1/ASN.1 value assignments like `foo INTEGER ::= 1`
                 if Self::is_type_start(&next) {
-                    let _ = self.parse_type_expr()?;
+                    let _ = self.parse_type_expr(&name)?;
                     self.expect_kind(TokenKind::Assign, "::=")?;
                     self.skip_value()?;
                     Ok(())
@@ -764,7 +764,7 @@ impl<'a> Parser<'a> {
 
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(Keyword::Syntax) {
-                let parsed = self.parse_type_expr()?;
+                let parsed = self.parse_type_expr(&name)?;
                 obj.syntax = Some(parsed.syntax_text);
                 obj.constraints = parsed.constraints;
                 obj.enums = parsed.enums;
@@ -781,7 +781,7 @@ impl<'a> Parser<'a> {
             } else if self.eat_keyword(Keyword::Reference) {
                 obj.reference = Some(self.expect_string()?);
             } else if self.eat_keyword(Keyword::Index) {
-                obj.index = self.parse_index_clause()?;
+                obj.index = self.parse_index_clause(&name)?;
             } else if self.eat_keyword(Keyword::Augments) {
                 self.expect_kind(TokenKind::LBrace, "{")?;
                 let (_, target) = self.expect_ident()?;
@@ -1025,7 +1025,7 @@ impl<'a> Parser<'a> {
                 let _ = self.expect_string()?;
             } else if self.eat_keyword(Keyword::Object) {
                 let (_, target) = self.expect_ident()?;
-                self.module.referenced_symbols.insert(target);
+                self.module.referenced_symbols.insert(target.clone());
                 while !self.at_eof()
                     && !self.check_kind(TokenKind::Assign)
                     && !self.check_keyword(Keyword::Module)
@@ -1033,7 +1033,7 @@ impl<'a> Parser<'a> {
                     && !self.check_keyword(Keyword::Object)
                 {
                     if self.eat_keyword(Keyword::Syntax) || self.eat_keyword(Keyword::WriteSyntax) {
-                        let _ = self.parse_type_expr()?;
+                        let _ = self.parse_type_expr(&target)?;
                     } else if self.eat_keyword(Keyword::MinAccess) {
                         let (_, _) = self.expect_ident()?;
                     } else if self.eat_keyword(Keyword::Description) {
@@ -1116,14 +1116,14 @@ impl<'a> Parser<'a> {
 
     fn parse_agent_variation(&mut self) -> Result<(), TrishulError> {
         let (_, target) = self.expect_ident()?;
-        self.module.referenced_symbols.insert(target);
+        self.module.referenced_symbols.insert(target.clone());
         while !self.at_eof()
             && !self.check_kind(TokenKind::Assign)
             && !self.check_keyword(Keyword::Supports)
             && !self.check_keyword(Keyword::Variation)
         {
             if self.eat_keyword(Keyword::Syntax) || self.eat_keyword(Keyword::WriteSyntax) {
-                let _ = self.parse_type_expr()?;
+                let _ = self.parse_type_expr(&target)?;
             } else if self.eat_keyword(Keyword::Access) {
                 let (_, _) = self.expect_ident()?;
             } else if self.eat_keyword(Keyword::CreationRequires) {
@@ -1173,7 +1173,7 @@ impl<'a> Parser<'a> {
             return self.parse_sequence_or_choice(name, start_span, "CHOICE");
         }
 
-        let parsed = self.parse_type_expr()?;
+        let parsed = self.parse_type_expr(&name)?;
         let end_span = self
             .tokens
             .get(self.pos.saturating_sub(1))
@@ -1206,6 +1206,7 @@ impl<'a> Parser<'a> {
             is_textual_convention: true,
             ..Default::default()
         };
+        let mut saw_syntax = false;
 
         while !self.at_eof() {
             if self.eat_keyword(Keyword::DisplayHint) {
@@ -1218,10 +1219,11 @@ impl<'a> Parser<'a> {
             } else if self.eat_keyword(Keyword::Reference) {
                 let _ = self.expect_string()?;
             } else if self.eat_keyword(Keyword::Syntax) {
-                let parsed = self.parse_type_expr()?;
+                let parsed = self.parse_type_expr(&name)?;
                 tc.base_type = parsed.base_type;
                 tc.constraints = parsed.constraints;
                 tc.enums = parsed.enums;
+                saw_syntax = true;
                 break;
             } else {
                 return Err(self.error_here(
@@ -1235,6 +1237,13 @@ impl<'a> Parser<'a> {
                     None,
                 ));
             }
+        }
+
+        if !saw_syntax {
+            return Err(self.error_here(
+                &["SYNTAX"],
+                Some("TEXTUAL-CONVENTION requires a SYNTAX clause".to_owned()),
+            ));
         }
 
         let end_span = self
@@ -1260,7 +1269,7 @@ impl<'a> Parser<'a> {
             p.expect_kind(TokenKind::LBrace, "{")?;
             while !p.at_eof() && !p.check_kind(TokenKind::RBrace) {
                 let (_, _field_name) = p.expect_symbol_name()?;
-                let _ = p.parse_type_expr()?;
+                let _ = p.parse_type_expr(&name)?;
                 if !p.handle_comma_or_rbrace(kind_name)? {
                     break;
                 }
@@ -1287,7 +1296,7 @@ impl<'a> Parser<'a> {
     // Type Expressions, Constraints & Enums
     // -------------------------------------------------------------------------
 
-    fn parse_type_expr(&mut self) -> Result<ParsedTypeExpr, TrishulError> {
+    fn parse_type_expr(&mut self, owner: &str) -> Result<ParsedTypeExpr, TrishulError> {
         self.with_depth(|p| {
             // Optional ASN.1 tag `[APPLICATION 0] IMPLICIT|EXPLICIT`
             if p.eat_kind(TokenKind::LBracket) {
@@ -1330,7 +1339,7 @@ impl<'a> Parser<'a> {
                         p.expect_kind(TokenKind::LBrace, "{")?;
                         while !p.at_eof() && !p.check_kind(TokenKind::RBrace) {
                             let (_, _) = p.expect_symbol_name()?;
-                            let _ = p.parse_type_expr()?;
+                            let _ = p.parse_type_expr(owner)?;
                             if !p.handle_comma_or_rbrace("SEQUENCE")? {
                                 break;
                             }
@@ -1374,7 +1383,7 @@ impl<'a> Parser<'a> {
 
             // Optional `{ enum(1), ... }`
             if p.check_kind(TokenKind::LBrace) {
-                enums = p.parse_enum_list()?;
+                enums = p.parse_enum_list(owner)?;
             }
 
             // Optional constraints `( ... )` or `SIZE ( ... )`
@@ -1392,7 +1401,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_enum_list(&mut self) -> Result<BTreeMap<String, i64>, TrishulError> {
+    fn parse_enum_list(&mut self, owner: &str) -> Result<BTreeMap<String, i64>, TrishulError> {
         self.expect_kind(TokenKind::LBrace, "{")?;
         let mut enums = BTreeMap::new();
         while !self.at_eof() && !self.check_kind(TokenKind::RBrace) {
@@ -1401,7 +1410,15 @@ impl<'a> Parser<'a> {
             self.expect_kind(TokenKind::LParen, "(")?;
             let (_, val) = self.expect_i64()?;
             self.expect_kind(TokenKind::RParen, ")")?;
-            enums.insert(label, val);
+            if let Some(first_value) = enums.insert(label.clone(), val) {
+                self.module.duplicate_enum_labels.push(DuplicateEnumLabel {
+                    owner: owner.to_owned(),
+                    label,
+                    first_value,
+                    duplicate_value: val,
+                    span: Some(label_tok.span),
+                });
+            }
             if !self.handle_comma_or_rbrace("enum/BITS list")? {
                 break;
             }
@@ -1492,13 +1509,26 @@ impl<'a> Parser<'a> {
     // INDEX, DEFVAL, OID Values, Helpers
     // -------------------------------------------------------------------------
 
-    fn parse_index_clause(&mut self) -> Result<Vec<IndexItem>, TrishulError> {
+    fn parse_index_clause(&mut self, owner: &str) -> Result<Vec<IndexItem>, TrishulError> {
         self.expect_kind(TokenKind::LBrace, "{")?;
         let mut items = Vec::new();
         while !self.at_eof() && !self.check_kind(TokenKind::RBrace) {
             let implied = self.eat_keyword(Keyword::Implied);
-            let (_, object) = self.expect_symbol_name()?;
-            self.module.referenced_symbols.insert(object.clone());
+            let is_builtin_type = self.peek().is_some_and(|tok| {
+                Self::is_type_start(tok)
+                    || (tok.kind == TokenKind::Keyword(Keyword::Object)
+                        && self.peek_n(1).is_some_and(|next| {
+                            next.kind == TokenKind::Keyword(Keyword::Identifier)
+                        }))
+            });
+            let object = if is_builtin_type {
+                let parsed = self.parse_type_expr(owner)?;
+                parsed.syntax_text
+            } else {
+                let (_, object) = self.expect_symbol_name()?;
+                self.module.referenced_symbols.insert(object.clone());
+                object
+            };
             items.push(IndexItem { object, implied });
             if !self.handle_comma_or_rbrace("INDEX")? {
                 break;

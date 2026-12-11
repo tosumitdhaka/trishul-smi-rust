@@ -18,8 +18,9 @@ pub use constants::{
 };
 pub use error::TrishulError;
 pub use model::{
-    ClosureContext, CompileMode, CompileResult, CompileStatus, Constraint, EmitOptions, IndexItem,
-    MibLanguage, MibModule, MibObject, MibType, Revision, Span, TopoResult, ValidationResult,
+    ClosureContext, CompileMode, CompileResult, CompileStatus, Constraint, DuplicateEnumLabel,
+    EmitOptions, IndexItem, MibLanguage, MibModule, MibObject, MibType, Revision, Span, TopoResult,
+    ValidationResult,
 };
 pub use parser::smi_parser::{MAX_DEPTH, parse_mib, validate_mib};
 pub use parser::sniffer::{extract_declared_module_name, is_mib_file, is_mib_source};

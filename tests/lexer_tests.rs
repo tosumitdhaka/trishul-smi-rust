@@ -249,3 +249,56 @@ END
 ";
     assert_eq!(detect_dialect(smiv2), MibLanguage::SmiV2);
 }
+
+#[test]
+fn rejects_invalid_hex_and_binary_radix_digits() {
+    let valid_src = b"DEFVAL { 'DE AD BE EF'H } DEFVAL { '0101 1010'B } DEFVAL { 'cafe'h }";
+    let mut valid_lexer = Lexer::new(valid_src);
+    let tokens = valid_lexer.tokenize().unwrap();
+    let hex_count = tokens
+        .iter()
+        .filter(|t| t.kind == TokenKind::HexString)
+        .count();
+    let bin_count = tokens
+        .iter()
+        .filter(|t| t.kind == TokenKind::BinString)
+        .count();
+    assert_eq!(hex_count, 2);
+    assert_eq!(bin_count, 1);
+
+    for bad in [
+        b"DEFVAL { 'XYZ'H }".as_slice(),
+        b"DEFVAL { '01G2'h }",
+        b"DEFVAL { '123'B }",
+        b"DEFVAL { '0102'b }",
+    ] {
+        let mut lex = Lexer::new(bad);
+        assert!(
+            matches!(lex.tokenize(), Err(TrishulError::Parse { .. })),
+            "expected Parse error for {:?}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+}
+
+#[test]
+fn lone_minus_advances_lexer_and_detect_dialect_recovers() {
+    let mut lexer = Lexer::from_source("- myIdent");
+    assert!(matches!(
+        lexer.next_token(),
+        Err(TrishulError::Parse { .. })
+    ));
+    let next = lexer.next_token().unwrap().unwrap();
+    assert_eq!(next.kind, TokenKind::Ident);
+    assert_eq!(next.raw, b"myIdent");
+    assert!(lexer.next_token().unwrap().is_none());
+
+    let malformed_v2 = "\
+BROKEN-V2-MIB DEFINITIONS ::= BEGIN
+ACCESS - 'XYZ'H '123'B
+myMod MODULE-IDENTITY
+    ::= { 1 3 6 1 }
+END
+";
+    assert_eq!(detect_dialect(malformed_v2), MibLanguage::SmiV2);
+}
