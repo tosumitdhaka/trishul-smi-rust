@@ -124,6 +124,7 @@ impl<'a> MibResolver<'a> {
     /// # Errors
     ///
     /// Returns [`TrishulError::InvalidMibName`] if any root module name fails validation.
+    #[allow(clippy::too_many_lines)]
     pub fn resolve(&self, roots: &[&str]) -> Result<ResolveResult, TrishulError> {
         let mut visited = BTreeSet::new();
         let mut frontier = Vec::new();
@@ -142,7 +143,16 @@ impl<'a> MibResolver<'a> {
         let mut cached_modules: BTreeSet<String> = BTreeSet::new();
         let mut source_paths: BTreeMap<String, String> = BTreeMap::new();
 
+        #[cfg(feature = "parallel")]
+        let thread_pool = match self.jobs {
+            Some(n) if n > 1 => rayon::ThreadPoolBuilder::new().num_threads(n).build().ok(),
+            _ => None,
+        };
+
         while !frontier.is_empty() {
+            #[cfg(feature = "parallel")]
+            let mut outcomes = self.process_wave(&frontier, thread_pool.as_ref());
+            #[cfg(not(feature = "parallel"))]
             let mut outcomes = self.process_wave(&frontier);
             outcomes.sort_by(|a, b| a.requested_name().cmp(b.requested_name()));
 
@@ -235,34 +245,36 @@ impl<'a> MibResolver<'a> {
         })
     }
 
-    fn process_wave(&self, frontier: &[String]) -> Vec<WaveOutcome> {
-        #[cfg(feature = "parallel")]
-        {
-            use rayon::prelude::*;
-            match self.jobs {
-                Some(1) => frontier.iter().map(|n| self.fetch_and_parse(n)).collect(),
-                Some(n) if n > 1 => {
-                    if let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(n).build() {
-                        return pool.install(|| {
-                            frontier
-                                .par_iter()
-                                .map(|n| self.fetch_and_parse(n))
-                                .collect()
-                        });
-                    }
-                    frontier.iter().map(|n| self.fetch_and_parse(n)).collect()
+    #[cfg(feature = "parallel")]
+    fn process_wave(
+        &self,
+        frontier: &[String],
+        pool: Option<&rayon::ThreadPool>,
+    ) -> Vec<WaveOutcome> {
+        use rayon::prelude::*;
+        match self.jobs {
+            Some(1) => frontier.iter().map(|n| self.fetch_and_parse(n)).collect(),
+            Some(n) if n > 1 => {
+                if let Some(pool) = pool {
+                    return pool.install(|| {
+                        frontier
+                            .par_iter()
+                            .map(|n| self.fetch_and_parse(n))
+                            .collect()
+                    });
                 }
-                _ => frontier
-                    .par_iter()
-                    .map(|n| self.fetch_and_parse(n))
-                    .collect(),
+                frontier.iter().map(|n| self.fetch_and_parse(n)).collect()
             }
+            _ => frontier
+                .par_iter()
+                .map(|n| self.fetch_and_parse(n))
+                .collect(),
         }
+    }
 
-        #[cfg(not(feature = "parallel"))]
-        {
-            frontier.iter().map(|n| self.fetch_and_parse(n)).collect()
-        }
+    #[cfg(not(feature = "parallel"))]
+    fn process_wave(&self, frontier: &[String]) -> Vec<WaveOutcome> {
+        frontier.iter().map(|n| self.fetch_and_parse(n)).collect()
     }
 
     fn fetch_and_parse(&self, requested: &str) -> WaveOutcome {

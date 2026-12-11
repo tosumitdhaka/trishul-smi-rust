@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
-use crate::constants::WELL_KNOWN_OIDS;
+use crate::constants::{BASE_MIBS, WELL_KNOWN_OIDS};
 use crate::model::{ClosureContext, MibObject};
 
 /// Internal node representation for O(N) BFS OID resolution.
@@ -26,7 +26,8 @@ struct OidNode {
 /// 4. Unique closure provider across all loaded modules (ambiguous providers are
 ///    left unresolved with a warning on `module.warnings`)
 ///
-/// Handles `TRAP-TYPE` (`enterprise` + `trap_number` -> `enterprise.0.trap_number`)
+/// Handles `TRAP-TYPE` (`ENTERPRISE snmpTraps` -> `snmpTraps.<trap_number>`,
+/// enterprise-specific traps -> `enterprise.0.<trap_number>`)
 /// as well as `OBJECT IDENTIFIER`, `OBJECT-TYPE`, `MODULE-IDENTITY`, `OBJECT-IDENTITY`,
 /// `NOTIFICATION-TYPE`, `OBJECT-GROUP`, `NOTIFICATION-GROUP`, `MODULE-COMPLIANCE`,
 /// and `AGENT-CAPABILITIES`.
@@ -84,6 +85,7 @@ pub fn resolve_oids(ctx: &mut ClosureContext) {
 
         // 2. Explicit IMPORTS (via alias reconciliation)
         let mut import_match: Option<usize> = None;
+        let mut imported_from_non_base = false;
         if let Some(module) = ctx.modules.get(&node.module_name) {
             for (imp_mod, syms) in &module.imports {
                 if syms.iter().any(|s| s == parent_sym) {
@@ -97,12 +99,20 @@ pub fn resolve_oids(ctx: &mut ClosureContext) {
                         import_match = Some(p_idx);
                         break;
                     }
+                    if !BASE_MIBS.contains(&target_mod) && !BASE_MIBS.contains(&imp_mod.as_str()) {
+                        imported_from_non_base = true;
+                    }
                 }
             }
         }
         if let Some(p_idx) = import_match {
             children[p_idx].push(i);
             parent_of[i] = Some(p_idx);
+            continue;
+        }
+        if imported_from_non_base {
+            // Explicitly imported from a non-base module that lacks `parent_sym`:
+            // do not fall through to WELL_KNOWN_OIDS or unrelated closure providers.
             continue;
         }
 
@@ -116,17 +126,21 @@ pub fn resolve_oids(ctx: &mut ClosureContext) {
             continue;
         }
 
-        // 4. Unique closure provider
+        // 4. Unique closure provider (deduplicated by provider module name)
         if let Some(candidates) = by_sym.get(parent_sym) {
-            if candidates.len() == 1 {
-                let p_idx = candidates[0];
-                children[p_idx].push(i);
-                parent_of[i] = Some(p_idx);
-            } else if candidates.len() > 1 {
-                let providers: Vec<String> = candidates
-                    .iter()
-                    .map(|&idx| nodes[idx].module_name.clone())
-                    .collect();
+            let mut distinct_providers: BTreeMap<&str, usize> = BTreeMap::new();
+            for &idx in candidates {
+                distinct_providers
+                    .entry(nodes[idx].module_name.as_str())
+                    .or_insert(idx);
+            }
+            if distinct_providers.len() == 1 {
+                if let Some(&p_idx) = distinct_providers.values().next() {
+                    children[p_idx].push(i);
+                    parent_of[i] = Some(p_idx);
+                }
+            } else if distinct_providers.len() > 1 {
+                let providers: Vec<&str> = distinct_providers.keys().copied().collect();
                 module_warnings
                     .entry(node.module_name.clone())
                     .or_default()
@@ -221,7 +235,13 @@ fn push_node(
 ) -> usize {
     let idx = nodes.len();
     if obj.object_type == "TRAP-TYPE" {
-        let suffix = obj.trap_number.map_or_else(Vec::new, |n| vec![0, n]);
+        let suffix = obj.trap_number.map_or_else(Vec::new, |n| {
+            if obj.enterprise.as_deref() == Some("snmpTraps") {
+                vec![n]
+            } else {
+                vec![0, n]
+            }
+        });
         let parent_symbol = if obj.trap_number.is_some() {
             obj.enterprise.clone()
         } else {

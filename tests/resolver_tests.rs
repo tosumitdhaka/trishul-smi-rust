@@ -600,3 +600,112 @@ END
         vec!["DECLARED-NAME".to_owned(), "CONSUMER-MIB".to_owned()]
     );
 }
+
+#[test]
+fn trap_type_with_enterprise_snmp_traps_omits_zero_arc() {
+    let dir = TempDir::new("snmp_traps");
+    fs::write(
+        dir.path().join("SNMP-TRAP-MIB.mib"),
+        r#"SNMP-TRAP-MIB DEFINITIONS ::= BEGIN
+IMPORTS
+    TRAP-TYPE FROM RFC-1215
+    snmpTraps FROM SNMPv2-MIB;
+
+coldStartTrap TRAP-TYPE
+    ENTERPRISE snmpTraps
+    DESCRIPTION "Standard trap under snmpTraps"
+    ::= 1
+END
+"#,
+    )
+    .unwrap();
+
+    let reader = FileReader::new(dir.path(), 1024 * 1024).unwrap();
+    let cfg = CompilerConfig {
+        cache_dir: None,
+        ..Default::default()
+    };
+    let resolver = MibResolver::new(&reader, &cfg);
+    let res = resolver.resolve(&["SNMP-TRAP-MIB"]).unwrap();
+    assert!(res.errors.is_empty(), "errors: {:?}", res.errors);
+
+    let trap = &res.context.modules["SNMP-TRAP-MIB"].notifications["coldStartTrap"];
+    assert_eq!(trap.oid.as_deref(), Some("1.3.6.1.6.3.1.1.5.1"));
+    assert_eq!(trap.oid_path, vec![1, 3, 6, 1, 6, 3, 1, 1, 5, 1]);
+}
+
+#[test]
+fn explicit_non_base_import_miss_does_not_leak_to_unrelated_provider() {
+    // PROVIDER-A is explicitly imported for `targetRoot`, but does NOT define it.
+    let provider_a = MibModule {
+        name: "PROVIDER-A".to_owned(),
+        ..Default::default()
+    };
+
+    // UNRELATED-B defines `targetRoot`, but CONSUMER-MIB never imported from UNRELATED-B.
+    let mut unrelated_b = MibModule {
+        name: "UNRELATED-B".to_owned(),
+        ..Default::default()
+    };
+    unrelated_b.objects.insert(
+        "targetRoot".to_owned(),
+        MibObject {
+            name: "targetRoot".to_owned(),
+            object_type: "OBJECT IDENTIFIER".to_owned(),
+            oid_parent: Some("enterprises".to_owned()),
+            oid_subids: vec![999],
+            ..Default::default()
+        },
+    );
+
+    let mut consumer = MibModule {
+        name: "CONSUMER-MIB".to_owned(),
+        ..Default::default()
+    };
+    consumer.imports.insert(
+        "PROVIDER-A".to_owned(),
+        vec!["targetRoot".to_owned(), "enterprises".to_owned()],
+    );
+    consumer.objects.insert(
+        "childFromMissingImport".to_owned(),
+        MibObject {
+            name: "childFromMissingImport".to_owned(),
+            object_type: "OBJECT IDENTIFIER".to_owned(),
+            oid_parent: Some("targetRoot".to_owned()),
+            oid_subids: vec![1],
+            ..Default::default()
+        },
+    );
+    consumer.objects.insert(
+        "childFromNonBaseWellKnownName".to_owned(),
+        MibObject {
+            name: "childFromNonBaseWellKnownName".to_owned(),
+            object_type: "OBJECT IDENTIFIER".to_owned(),
+            oid_parent: Some("enterprises".to_owned()),
+            oid_subids: vec![2],
+            ..Default::default()
+        },
+    );
+
+    let mut ctx = ClosureContext {
+        modules: BTreeMap::from([
+            ("PROVIDER-A".to_owned(), provider_a),
+            ("UNRELATED-B".to_owned(), unrelated_b),
+            ("CONSUMER-MIB".to_owned(), consumer),
+        ]),
+        aliases: BTreeMap::new(),
+    };
+    resolve_oids(&mut ctx);
+
+    let c = &ctx.modules["CONSUMER-MIB"];
+    assert!(c.objects["childFromMissingImport"].oid.is_none());
+    assert_eq!(
+        c.objects["childFromMissingImport"].oid_path,
+        Vec::<u32>::new()
+    );
+    assert!(c.objects["childFromNonBaseWellKnownName"].oid.is_none());
+    assert_eq!(
+        c.objects["childFromNonBaseWellKnownName"].oid_path,
+        Vec::<u32>::new()
+    );
+}

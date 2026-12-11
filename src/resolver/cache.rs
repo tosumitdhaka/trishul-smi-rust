@@ -459,4 +459,51 @@ mod tests {
             .unwrap();
         assert_eq!(hit.as_ref().map(|m| m.name.as_str()), Some("BIN-MIB"));
     }
+
+    #[cfg(feature = "binary-cache")]
+    #[test]
+    fn corrupt_and_truncated_binary_cache_falls_back_cleanly() {
+        let dir = TempDir::new("corrupt_bin");
+        let cache = MibCache::new(dir.path(), 7);
+        let module = MibModule {
+            name: "CORRUPT-MIB".to_owned(),
+            ..Default::default()
+        };
+        cache
+            .put(
+                "CORRUPT-MIB",
+                &module,
+                "fp-corrupt",
+                CompileMode::Strict,
+                true,
+            )
+            .unwrap();
+
+        let bin_path = cache.bin_path("CORRUPT-MIB").unwrap();
+
+        // 1. Truncated header falls back cleanly to JSON cache.
+        fs::write(&bin_path, b"TSMI").unwrap();
+        let hit = cache
+            .get("CORRUPT-MIB", "fp-corrupt", CompileMode::Strict, true)
+            .unwrap();
+        assert_eq!(hit.as_ref().map(|m| m.name.as_str()), Some("CORRUPT-MIB"));
+
+        // 2. Valid magic + version but corrupt postcard payload falls back cleanly.
+        let mut bad_payload = Vec::new();
+        bad_payload.extend_from_slice(BINARY_CACHE_MAGIC);
+        bad_payload.extend_from_slice(&CACHE_SCHEMA_VERSION.to_le_bytes());
+        bad_payload.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0x01]);
+        fs::write(&bin_path, &bad_payload).unwrap();
+        let hit2 = cache
+            .get("CORRUPT-MIB", "fp-corrupt", CompileMode::Strict, true)
+            .unwrap();
+        assert_eq!(hit2.as_ref().map(|m| m.name.as_str()), Some("CORRUPT-MIB"));
+
+        // 3. When JSON is also removed, corrupt .bin returns Ok(None) without panicking.
+        fs::remove_file(cache.json_path("CORRUPT-MIB").unwrap()).unwrap();
+        let miss = cache
+            .get("CORRUPT-MIB", "fp-corrupt", CompileMode::Strict, true)
+            .unwrap();
+        assert!(miss.is_none());
+    }
 }
