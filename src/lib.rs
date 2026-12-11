@@ -1,0 +1,21 @@
+#![forbid(unsafe_code)]
+//! Pure-Rust SMIv1/SMIv2 MIB compiler, validator, linter, and `PySNMP` converter
+//! emitting JSON IR Schema 1.1.
+
+pub mod config;
+pub mod constants;
+pub mod error;
+pub mod model;
+pub mod version;
+
+pub use config::{CompilerConfig, validate_mib_name, validate_source_url, validate_url};
+pub use constants::{
+    BASE_MIBS, CACHE_SCHEMA_VERSION, GENERATED_BY, JSON_IR_SCHEMA_VERSION, OBJECT_TYPE_TO_CLASS,
+    REPRODUCIBLE_GENERATED_AT, WELL_KNOWN_OIDS, object_type_to_class,
+};
+pub use error::TrishulError;
+pub use model::{
+    ClosureContext, CompileMode, CompileResult, CompileStatus, Constraint, EmitOptions, IndexItem,
+    MibLanguage, MibModule, MibObject, MibType, Revision, Span, TopoResult, ValidationResult,
+};
+pub use version::{VERSION, get_producer_version};
