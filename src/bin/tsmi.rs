@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
-//! `tsmi` CLI entrypoint (stub for Phase 1; full CLI implemented in Phase 8).
+//! `tsmi` CLI entrypoint for `trishul-smi`.
 
-fn main() {
-    println!("{}", trishul_smi::get_producer_version());
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    trishul_smi::cli::run_from_env()
 }

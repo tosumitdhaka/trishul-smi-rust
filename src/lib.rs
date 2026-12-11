@@ -2,6 +2,8 @@
 //! Pure-Rust SMIv1/SMIv2 MIB compiler, validator, and linter
 //! emitting JSON IR Schema 1.1.
 
+#[cfg(feature = "cli")]
+pub mod cli;
 pub mod compiler;
 pub mod config;
 pub mod constants;
