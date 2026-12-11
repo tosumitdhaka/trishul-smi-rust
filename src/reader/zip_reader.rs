@@ -157,7 +157,13 @@ impl ZipReader {
         }
 
         // Pass 2: header scan for misnamed files inside this archive.
+        let aggregate_budget = self.max_size.saturating_mul(4);
         for (idx, entry_name) in non_zip_candidates {
+            let remaining = aggregate_budget.saturating_sub(state.aggregate_bytes_read);
+            let limit = HEADER_SNIFF_LIMIT
+                .min(self.max_size.saturating_add(1))
+                .min(remaining.saturating_add(1));
+
             let matches_header = {
                 let entry = archive.by_index(idx).map_err(|err| TrishulError::Writer {
                     module: mib_name.to_owned(),
@@ -165,12 +171,18 @@ impl ZipReader {
                     source: Arc::new(std::io::Error::new(ErrorKind::InvalidData, err.to_string())),
                 })?;
 
-                let mut head = Vec::with_capacity(4096);
-                let limit = HEADER_SNIFF_LIMIT.min(self.max_size.saturating_add(1)) as u64;
-                if entry.take(limit).read_to_end(&mut head).is_err()
-                    || head.is_empty()
-                    || head.contains(&0)
-                {
+                let mut head = Vec::with_capacity(4096.min(limit));
+                let read_ok = entry.take(limit as u64).read_to_end(&mut head).is_ok();
+                state.aggregate_bytes_read = state.aggregate_bytes_read.saturating_add(head.len());
+                if state.aggregate_bytes_read > aggregate_budget {
+                    return Err(TrishulError::MibSizeLimit {
+                        name: mib_name.to_owned(),
+                        limit_bytes: aggregate_budget as u64,
+                        actual_bytes: Some(state.aggregate_bytes_read as u64),
+                    });
+                }
+
+                if !read_ok || head.is_empty() || head.contains(&0) {
                     false
                 } else {
                     let head_text = decode_bytes_lossy(&head);
@@ -207,7 +219,6 @@ impl ZipReader {
         }
 
         // Pass 3: recurse into nested `.zip` archives with depth, count, and 4x aggregate budget.
-        let aggregate_budget = self.max_size.saturating_mul(4);
         for (idx, entry_name) in nested_zip_indices {
             if depth >= MAX_ZIP_DEPTH {
                 return Err(TrishulError::Writer {

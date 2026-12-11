@@ -221,9 +221,10 @@ impl FileReader {
             let Ok(file) = File::open(&canonical) else {
                 continue;
             };
-            let mut head = Vec::with_capacity(4096);
+            let sniff_limit = HEADER_SNIFF_LIMIT.min(self.max_size.saturating_add(1));
+            let mut head = Vec::with_capacity(4096.min(sniff_limit));
             if file
-                .take(HEADER_SNIFF_LIMIT as u64)
+                .take(sniff_limit as u64)
                 .read_to_end(&mut head)
                 .is_err()
             {
@@ -275,10 +276,13 @@ fn canonicalize_normalized(path: &Path) -> std::io::Result<PathBuf> {
     let canonical = fs::canonicalize(path)?;
     #[cfg(windows)]
     {
-        if let Some(s) = canonical.to_str()
-            && let Some(stripped) = s.strip_prefix(r"\\?\")
-        {
-            return Ok(PathBuf::from(stripped));
+        if let Some(s) = canonical.to_str() {
+            if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+                return Ok(PathBuf::from(format!(r"\\{unc}")));
+            }
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                return Ok(PathBuf::from(stripped));
+            }
         }
     }
     Ok(canonical)

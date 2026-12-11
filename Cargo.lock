@@ -1315,6 +1315,7 @@ name = "trishul-smi"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "memchr",
  "postcard",
  "rayon",
  "reqwest",

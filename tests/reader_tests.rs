@@ -332,6 +332,36 @@ mod zip_tests {
     }
 
     #[test]
+    fn zip_reader_enforces_4x_aggregate_budget_during_pass2_header_sniff() {
+        let dir = TempDir::new("zip_pass2_budget");
+        let max_size = 200usize;
+        // 5 non-matching entries * 200 bytes = 1000 bytes > 4 * 200 = 800 aggregate budget.
+        let payload = vec![b'X'; 200];
+        let entries: Vec<(&str, &[u8], Option<u32>)> = vec![
+            ("other_1.dat", payload.as_slice(), None),
+            ("other_2.dat", payload.as_slice(), None),
+            ("other_3.dat", payload.as_slice(), None),
+            ("other_4.dat", payload.as_slice(), None),
+            ("other_5.dat", payload.as_slice(), None),
+        ];
+        let zip_path = dir.path().join("pass2_budget.zip");
+        fs::write(&zip_path, make_zip_bytes(&entries)).unwrap();
+
+        let reader = ZipReader::new(&zip_path, max_size).unwrap();
+        let err = reader.fetch("MISSING-MIB").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                TrishulError::MibSizeLimit {
+                    limit_bytes: 800,
+                    ..
+                }
+            ),
+            "expected 4x aggregate budget MibSizeLimit in Pass 2 sniff, got: {err:?}"
+        );
+    }
+
+    #[test]
     fn zip_reader_enforces_4x_aggregate_nested_budget() {
         let dir = TempDir::new("zip_budget");
         let max_size = 512usize;
@@ -398,8 +428,11 @@ mod http_tests {
             "fc00::1",
             "fd12:3456:789a::1",
             "2001:db8::1",
-            // IPv4-mapped IPv6 (::ffff:0:0/96)
+            // Discard-Only (100::/64)
+            "100::1",
+            // IPv4-mapped IPv6 (::ffff:0:0/96) & IPv4-translated (::ffff:0:0:0/96)
             "::ffff:127.0.0.1",
+            "::ffff:0:127.0.0.1",
             "::ffff:10.0.0.1",
             "::ffff:8.8.8.8",
             // 6to4 (2002::/16)

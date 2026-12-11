@@ -64,6 +64,7 @@ impl HttpReader {
 
         let client = Client::builder()
             .timeout(timeout)
+            .no_proxy()
             .redirect(Policy::none())
             .dns_resolver(Arc::new(SsrfSafeResolver))
             .build()
@@ -115,7 +116,10 @@ impl HttpReader {
         for src in &sources {
             validate_source_url(src)?;
         }
-        let mut builder = Client::builder().timeout(timeout).redirect(Policy::none());
+        let mut builder = Client::builder()
+            .timeout(timeout)
+            .no_proxy()
+            .redirect(Policy::none());
         if !allow_first_hop_loopback {
             builder = builder.dns_resolver(Arc::new(SsrfSafeResolver));
         }
@@ -481,8 +485,12 @@ const fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
         || (seg[0] & 0xffc0) == 0xfec0
         // Documentation: 2001:db8::/32
         || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+        // Discard-Only Address Block (RFC 6666): 100::/64
+        || (seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0)
         // IPv4-mapped IPv6: ::ffff:0:0/96
         || (seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0xffff)
+        // IPv4-translated IPv6 (RFC 2765): ::ffff:0:0:0/96
+        || (seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0xffff && seg[5] == 0)
         // IPv4-compatible IPv6: ::/96
         || (seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0)
         // 6to4: 2002::/16
