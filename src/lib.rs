@@ -7,6 +7,7 @@ pub mod constants;
 pub mod error;
 pub mod model;
 pub mod parser;
+pub mod reader;
 pub mod version;
 
 pub use config::{CompilerConfig, validate_mib_name, validate_source_url, validate_url};
@@ -20,5 +21,10 @@ pub use model::{
     MibLanguage, MibModule, MibObject, MibType, Revision, Span, TopoResult, ValidationResult,
 };
 pub use parser::smi_parser::{MAX_DEPTH, parse_mib, validate_mib};
-pub use parser::sniffer::{is_mib_file, is_mib_source};
+pub use parser::sniffer::{extract_declared_module_name, is_mib_file, is_mib_source};
+pub use reader::{FetchedMib, FileReader, MibReader, MibSource, ReaderChain};
+#[cfg(feature = "http")]
+pub use reader::{HttpReader, is_blocked_ip};
+#[cfg(feature = "zip")]
+pub use reader::{MAX_NESTED_ZIPS, MAX_ZIP_DEPTH, ZipReader};
 pub use version::{VERSION, get_producer_version};

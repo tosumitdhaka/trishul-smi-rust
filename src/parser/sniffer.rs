@@ -69,19 +69,17 @@ fn scan_ident(bytes: &[u8], pos: usize) -> Option<(&[u8], usize)> {
     Some((&bytes[pos..end], end))
 }
 
-/// Fast, zero-allocation structural check determining whether `source` begins with
-/// an ASN.1/SMI module header (`<ModuleName> DEFINITIONS ::= BEGIN`).
+/// Extracts the declared ASN.1/SMI module name if `source` begins with
+/// `<ModuleName> DEFINITIONS ::= BEGIN`.
 #[must_use]
-pub fn is_mib_source(source: &str) -> bool {
+pub fn extract_declared_module_name(source: &str) -> Option<String> {
     let bytes = source.as_bytes();
     if bytes.is_empty() || bytes.contains(&0) {
-        return false;
+        return None;
     }
 
     let pos = skip_trivia(bytes, 0);
-    let Some((_mod_name, mut pos)) = scan_ident(bytes, pos) else {
-        return false;
-    };
+    let (mod_name, mut pos) = scan_ident(bytes, pos)?;
 
     pos = skip_trivia(bytes, pos);
 
@@ -108,23 +106,30 @@ pub fn is_mib_source(source: &str) -> bool {
         pos = skip_trivia(bytes, pos);
     }
 
-    let Some((kw_def, next_pos)) = scan_ident(bytes, pos) else {
-        return false;
-    };
+    let (kw_def, next_pos) = scan_ident(bytes, pos)?;
     if kw_def != b"DEFINITIONS" {
-        return false;
+        return None;
     }
 
     pos = skip_trivia(bytes, next_pos);
     if bytes.get(pos..pos + 3) != Some(b"::=") {
-        return false;
+        return None;
     }
 
     pos = skip_trivia(bytes, pos + 3);
-    let Some((kw_begin, _)) = scan_ident(bytes, pos) else {
-        return false;
-    };
-    kw_begin == b"BEGIN"
+    let (kw_begin, _) = scan_ident(bytes, pos)?;
+    if kw_begin == b"BEGIN" {
+        Some(String::from_utf8_lossy(mod_name).into_owned())
+    } else {
+        None
+    }
+}
+
+/// Fast, zero-allocation structural check determining whether `source` begins with
+/// an ASN.1/SMI module header (`<ModuleName> DEFINITIONS ::= BEGIN`).
+#[must_use]
+pub fn is_mib_source(source: &str) -> bool {
+    extract_declared_module_name(source).is_some()
 }
 
 /// Inspects the leading bytes of `path` to determine whether it is an SMI MIB file.
