@@ -8,6 +8,7 @@ pub mod error;
 pub mod model;
 pub mod parser;
 pub mod reader;
+pub mod resolver;
 pub mod version;
 
 pub use config::{CompilerConfig, validate_mib_name, validate_source_url, validate_url};
@@ -27,4 +28,8 @@ pub use reader::{FetchedMib, FileReader, MibReader, MibSource, ReaderChain};
 pub use reader::{HttpReader, is_blocked_ip};
 #[cfg(feature = "zip")]
 pub use reader::{MAX_NESTED_ZIPS, MAX_ZIP_DEPTH, ZipReader};
+pub use resolver::{
+    CacheEntry, MibCache, MibResolver, ResolveResult, build_dependency_graph, find_cycles,
+    format_oid, resolve_oids, topological_sort, topological_sort_with_cycles,
+};
 pub use version::{VERSION, get_producer_version};
