@@ -650,3 +650,194 @@ END
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn autofix_inserts_imports_after_exports_and_ignores_macro_body_imports() {
+    let dir = make_temp_dir("autofix_exports");
+    let mib_path = dir.join("EXPORTS-FIRST-MIB.mib");
+    let original = r"EXPORTS-FIRST-MIB DEFINITIONS ::= BEGIN
+EXPORTS
+    myDerivedType;
+
+-- Later MACRO containing the word IMPORTS must not be mistaken for module-header IMPORTS
+MY-MACRO MACRO ::= BEGIN
+    TYPE NOTATION ::= IMPORTS
+    VALUE NOTATION ::= value(VALUE INTEGER)
+END
+
+myDerivedType ::= ProvString
+END
+";
+    fs::write(&mib_path, original).unwrap();
+
+    let ctx = parse_and_resolve(
+        &[("PROV-SMI", PROVIDER_SMI), ("EXPORTS-FIRST-MIB", original)],
+        CompileMode::Strict,
+    );
+    let src = read_local_fix_source(&mib_path).unwrap();
+    let res = apply_fixes(
+        &ctx.modules["EXPORTS-FIRST-MIB"],
+        &ctx,
+        &src,
+        std::slice::from_ref(&dir),
+        true,
+    )
+    .unwrap();
+    assert!(res.written);
+
+    let after = fs::read_to_string(&mib_path).unwrap();
+    let exports_pos = after.find("EXPORTS").unwrap();
+    let exports_semi = after[exports_pos..].find(';').unwrap() + exports_pos;
+    let imports_pos = after
+        .find("IMPORTS\n    ProvString\n        FROM PROV-SMI;")
+        .unwrap();
+    assert!(
+        imports_pos > exports_semi,
+        "IMPORTS must be inserted after EXPORTS ...;, got:\n{after}"
+    );
+    assert!(
+        after.contains("TYPE NOTATION ::= IMPORTS"),
+        "MACRO body must remain untouched, got:\n{after}"
+    );
+    assert!(
+        parse_mib(&after, CompileMode::Strict).is_ok(),
+        "fixed MIB must re-parse cleanly, got:\n{after}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn autofix_preserves_from_module_oids_and_comments_inside_imports() {
+    let dir = make_temp_dir("autofix_oid_comments");
+    let mib_path = dir.join("COMMENTS-OID-MIB.mib");
+    let original = r#"COMMENTS-OID-MIB DEFINITIONS ::= BEGIN
+IMPORTS
+    -- Keep this leading comment inside IMPORTS
+    OBJECT-TYPE,
+    -- Keep this mid-list comment
+    UnusedSmiSym
+        FROM SNMPv2-SMI -- keep inline FROM comment
+    Counter
+        FROM RFC1155-SMI { iso org(3) dod(6) 1 }
+    UnusedFromTc
+        FROM SNMPv2-TC;
+
+oidCommentScalar OBJECT-TYPE
+    SYNTAX ProvString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "Uses ProvString and Counter."
+    ::= { iso 3 6 1 4 1 99998 1 }
+
+oidCommentCounter OBJECT-TYPE
+    SYNTAX Counter
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "Uses Counter from RFC1155-SMI."
+    ::= { iso 3 6 1 4 1 99998 2 }
+END
+"#;
+    fs::write(&mib_path, original).unwrap();
+
+    let ctx = parse_and_resolve(
+        &[("PROV-SMI", PROVIDER_SMI), ("COMMENTS-OID-MIB", original)],
+        CompileMode::Strict,
+    );
+    let src = read_local_fix_source(&mib_path).unwrap();
+    let res = apply_fixes(
+        &ctx.modules["COMMENTS-OID-MIB"],
+        &ctx,
+        &src,
+        std::slice::from_ref(&dir),
+        true,
+    )
+    .unwrap();
+    assert!(res.written);
+
+    let after = fs::read_to_string(&mib_path).unwrap();
+    assert!(
+        after.contains("-- Keep this leading comment inside IMPORTS"),
+        "leading comment inside IMPORTS must be preserved:\n{after}"
+    );
+    assert!(
+        after.contains("-- Keep this mid-list comment"),
+        "mid-list comment inside IMPORTS must be preserved:\n{after}"
+    );
+    assert!(
+        after.contains("-- keep inline FROM comment"),
+        "inline FROM comment must be preserved:\n{after}"
+    );
+    assert!(
+        after.contains("FROM RFC1155-SMI { iso org(3) dod(6) 1 }"),
+        "module OID after FROM must be preserved:\n{after}"
+    );
+    assert!(
+        !after.contains("UnusedSmiSym"),
+        "unused symbol must be removed:\n{after}"
+    );
+    assert!(
+        !after.contains("UnusedFromTc"),
+        "unused TC symbol must be removed:\n{after}"
+    );
+    assert!(
+        !after.contains("FROM SNMPv2-TC"),
+        "empty FROM clause must be dropped:\n{after}"
+    );
+    assert!(
+        after.contains("ProvString"),
+        "missing type import must be added:\n{after}"
+    );
+    assert!(
+        after.contains("FROM PROV-SMI"),
+        "new FROM PROV-SMI clause must be added:\n{after}"
+    );
+    assert!(
+        parse_mib(&after, CompileMode::Strict).is_ok(),
+        "fixed MIB must re-parse cleanly:\n{after}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn autofix_fails_closed_when_allowed_mib_dirs_is_empty() {
+    let dir = make_temp_dir("autofix_fail_closed");
+    let mib_path = dir.join("FAIL-CLOSED-MIB.mib");
+    let original = r"FAIL-CLOSED-MIB DEFINITIONS ::= BEGIN
+    IMPORTS
+        UnusedOnly
+            FROM SNMPv2-SMI;
+
+fcRoot OBJECT IDENTIFIER ::= { iso 3 6 1 4 1 99999 }
+END
+";
+    fs::write(&mib_path, original).unwrap();
+
+    let ctx = parse_and_resolve(&[("FAIL-CLOSED-MIB", original)], CompileMode::Strict);
+    let src = read_local_fix_source(&mib_path).unwrap();
+
+    // Empty allowed_mib_dirs must fail closed and NEVER modify disk.
+    let refused = apply_fixes(&ctx.modules["FAIL-CLOSED-MIB"], &ctx, &src, &[], true).unwrap();
+    assert!(!refused.written);
+    assert!(refused.skipped_reason.is_some());
+    assert_eq!(refused.diff, "");
+    assert_eq!(fs::read_to_string(&mib_path).unwrap(), original);
+
+    // When explicitly allowed, indented `    IMPORTS ...;` drops cleanly including leading spaces.
+    let fixed = apply_fixes(
+        &ctx.modules["FAIL-CLOSED-MIB"],
+        &ctx,
+        &src,
+        std::slice::from_ref(&dir),
+        true,
+    )
+    .unwrap();
+    assert!(fixed.written);
+    let after = fs::read_to_string(&mib_path).unwrap();
+    assert!(!after.contains("IMPORTS"));
+    assert!(!after.contains("    \n"));
+    assert!(parse_mib(&after, CompileMode::Strict).is_ok());
+
+    let _ = fs::remove_dir_all(&dir);
+}

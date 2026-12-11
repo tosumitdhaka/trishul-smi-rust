@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::WELL_KNOWN_OIDS;
 use crate::error::TrishulError;
 use crate::model::{ClosureContext, MibModule, MibObject, Span};
 use crate::output::atomic_write_file;
@@ -1416,8 +1415,8 @@ impl ModuleLintCtx<'_> {
 ///
 /// Safety policy:
 /// - Applies **ONLY** to local files (`source.is_local_file == true` with `local_path: Some(...)`).
-/// - If `allowed_mib_dirs` is non-empty, verifies the canonicalized path resides inside one
-///   of the configured `--mib-dir` roots.
+/// - Requires at least one configured `--mib-dir` root in `allowed_mib_dirs` and verifies
+///   the canonicalized path resides inside one of those roots (fail-closed when empty).
 /// - Never modifies HTTP, ZIP, or read-only sources.
 /// - Fixes:
 ///   1. Type-role `missing-import` when there is a **unique** provider in `closure`.
@@ -1462,7 +1461,15 @@ pub fn apply_fixes(
         });
     };
 
-    if !allowed_mib_dirs.is_empty() && !is_within_allowed_dirs(local_path, allowed_mib_dirs) {
+    if allowed_mib_dirs.is_empty() || !is_within_allowed_dirs(local_path, allowed_mib_dirs) {
+        let reason = if allowed_mib_dirs.is_empty() {
+            "auto-fix skipped: no allowed --mib-dir roots configured".to_owned()
+        } else {
+            format!(
+                "auto-fix skipped: '{}' is outside configured --mib-dir roots",
+                local_path.display()
+            )
+        };
         return Ok(FixResult {
             module: module.name.clone(),
             target: local_path.display().to_string(),
@@ -1470,10 +1477,7 @@ pub fn apply_fixes(
             diff: String::new(),
             updated_content: None,
             written: false,
-            skipped_reason: Some(format!(
-                "auto-fix skipped: '{}' is outside configured --mib-dir roots",
-                local_path.display()
-            )),
+            skipped_reason: Some(reason),
         });
     }
 
@@ -1614,6 +1618,22 @@ struct RawImportClause {
 }
 
 #[derive(Clone, Debug)]
+struct ParsedImportSymbol {
+    name: String,
+    start: usize,
+    end: usize,
+    trailing_comma: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Debug)]
+struct ParsedImportClause {
+    symbols: Vec<ParsedImportSymbol>,
+    from_module: String,
+    clause_start: usize,
+    clause_end: usize,
+}
+
+#[derive(Clone, Debug)]
 struct SourceToken<'a> {
     text: &'a str,
     start: usize,
@@ -1709,6 +1729,111 @@ fn scan_header_tokens(src: &str) -> Vec<SourceToken<'_>> {
     tokens
 }
 
+fn line_indent_start_if_sole_prefix(src: &str, pos: usize) -> Option<usize> {
+    let bytes = src.as_bytes();
+    let mut i = pos;
+    while i > 0 && matches!(bytes[i - 1], b' ' | b'\t') {
+        i -= 1;
+    }
+    if i == 0 || bytes[i - 1] == b'\n' {
+        Some(i)
+    } else {
+        None
+    }
+}
+
+fn consume_trailing_horizontal_and_eol(src: &str, pos: usize) -> Option<usize> {
+    let bytes = src.as_bytes();
+    let mut i = pos;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'\r' {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'\n' {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+fn consume_horizontal_spaces(src: &str, pos: usize) -> usize {
+    let bytes = src.as_bytes();
+    let mut i = pos;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    i
+}
+
+fn parse_import_clauses(
+    tokens: &[SourceToken<'_>],
+    imp_start_tok: usize,
+    semi_tok: usize,
+) -> Vec<ParsedImportClause> {
+    let mut clauses = Vec::new();
+    let mut current_syms: Vec<ParsedImportSymbol> = Vec::new();
+    let mut idx = imp_start_tok + 1;
+
+    while idx < semi_tok {
+        let tok = &tokens[idx];
+        if tok.text == "," {
+            idx += 1;
+            continue;
+        }
+        if tok.text == "FROM" {
+            if idx + 1 < semi_tok {
+                let from_mod = tokens[idx + 1].text.to_owned();
+                let mut clause_end = tokens[idx + 1].end;
+                idx += 2;
+
+                // Optional module OID `{ iso org(3) dod(6) 1 }` after `FROM <Module>`.
+                if idx < semi_tok && tokens[idx].text == "{" {
+                    let mut depth = 1usize;
+                    idx += 1;
+                    while idx < semi_tok && depth > 0 {
+                        if tokens[idx].text == "{" {
+                            depth += 1;
+                        } else if tokens[idx].text == "}" {
+                            depth -= 1;
+                            if depth == 0 {
+                                clause_end = tokens[idx].end;
+                            }
+                        }
+                        idx += 1;
+                    }
+                }
+
+                let clause_start = current_syms.first().map_or(tok.start, |first| first.start);
+                clauses.push(ParsedImportClause {
+                    symbols: std::mem::take(&mut current_syms),
+                    from_module: from_mod,
+                    clause_start,
+                    clause_end,
+                });
+                continue;
+            }
+            break;
+        }
+
+        let trailing_comma = if idx + 1 < semi_tok && tokens[idx + 1].text == "," {
+            Some((tokens[idx + 1].start, tokens[idx + 1].end))
+        } else {
+            None
+        };
+        current_syms.push(ParsedImportSymbol {
+            name: tok.text.to_owned(),
+            start: tok.start,
+            end: tok.end,
+            trailing_comma,
+        });
+        idx += 1;
+    }
+
+    clauses
+}
+
 #[allow(clippy::too_many_lines)]
 fn rewrite_imports_block(
     src: &str,
@@ -1718,9 +1843,29 @@ fn rewrite_imports_block(
     let tokens = scan_header_tokens(src);
     let mut applied = Vec::new();
 
-    // Locate `IMPORTS ... ;` if present.
-    let imports_idx = tokens.iter().position(|t| t.text == "IMPORTS");
-    if let Some(imp_start_tok) = imports_idx {
+    // Locate module header `DEFINITIONS ::= BEGIN`, then skip optional `EXPORTS ...;`.
+    let begin_pos = tokens
+        .windows(3)
+        .position(|w| w[0].text == "DEFINITIONS" && w[1].text == "::=" && w[2].text == "BEGIN");
+    let Some(pos) = begin_pos else {
+        return (src.to_owned(), Vec::new());
+    };
+
+    let mut header_idx = pos + 3;
+    let mut insert_after_tok = pos + 2; // `BEGIN`
+
+    if tokens.get(header_idx).is_some_and(|t| t.text == "EXPORTS") {
+        let Some(semi_rel) = tokens[header_idx + 1..].iter().position(|t| t.text == ";") else {
+            return (src.to_owned(), Vec::new());
+        };
+        let exports_semi = header_idx + 1 + semi_rel;
+        insert_after_tok = exports_semi;
+        header_idx = exports_semi + 1;
+    }
+
+    // Only inspect `IMPORTS` at the module header position (never inside a later `MACRO` body).
+    if tokens.get(header_idx).is_some_and(|t| t.text == "IMPORTS") {
+        let imp_start_tok = header_idx;
         let Some(semi_rel) = tokens[imp_start_tok + 1..]
             .iter()
             .position(|t| t.text == ";")
@@ -1728,70 +1873,143 @@ fn rewrite_imports_block(
             return (src.to_owned(), Vec::new());
         };
         let semi_tok = imp_start_tok + 1 + semi_rel;
-        let block_start = tokens[imp_start_tok].start;
-        let block_end = tokens[semi_tok].end;
 
-        // Parse existing clauses inside `IMPORTS ... ;`.
-        let mut clauses: Vec<RawImportClause> = Vec::new();
-        let mut current_syms: Vec<String> = Vec::new();
-        let mut idx = imp_start_tok + 1;
-        while idx < semi_tok {
-            let tok = &tokens[idx];
-            if tok.text == "," {
-                idx += 1;
-                continue;
-            }
-            if tok.text == "FROM" {
-                if idx + 1 < semi_tok {
-                    let from_mod = tokens[idx + 1].text.to_owned();
-                    clauses.push(RawImportClause {
-                        symbols: std::mem::take(&mut current_syms),
-                        from_module: from_mod,
-                    });
-                    idx += 2;
-                    continue;
+        let clauses = parse_import_clauses(&tokens, imp_start_tok, semi_tok);
+
+        // Determine per-clause removals and additions.
+        let mut edits: Vec<(usize, usize, String)> = Vec::new();
+        let mut remaining_existing_clauses = 0usize;
+        let mut handled_providers: BTreeSet<String> = BTreeSet::new();
+
+        for clause in &clauses {
+            let remove_set = unused_to_remove.get(&clause.from_module);
+            let mut kept_indices = Vec::new();
+            let mut removed_indices = Vec::new();
+
+            for (idx, sym) in clause.symbols.iter().enumerate() {
+                if remove_set.is_some_and(|set| set.contains(&sym.name)) {
+                    removed_indices.push(idx);
+                    applied.push(format!(
+                        "Removed unused import '{}' from '{}'",
+                        sym.name, clause.from_module
+                    ));
+                } else {
+                    kept_indices.push(idx);
                 }
-                break;
             }
-            current_syms.push(tok.text.to_owned());
-            idx += 1;
-        }
 
-        // Remove unused symbols.
-        for clause in &mut clauses {
-            if let Some(to_remove) = unused_to_remove.get(&clause.from_module) {
-                clause.symbols.retain(|sym| {
-                    if to_remove.contains(sym) {
+            let mut to_add_here: Vec<String> = Vec::new();
+            if handled_providers.insert(clause.from_module.clone())
+                && let Some(add_set) = missing_to_add.get(&clause.from_module)
+            {
+                for sym in add_set {
+                    if !clause.symbols.iter().any(|s| s.name == *sym) {
+                        to_add_here.push(sym.clone());
                         applied.push(format!(
-                            "Removed unused import '{sym}' from '{}'",
+                            "Added missing import '{sym}' from '{}'",
                             clause.from_module
                         ));
-                        false
-                    } else {
-                        true
                     }
-                });
+                }
+            }
+
+            if kept_indices.is_empty() && to_add_here.is_empty() {
+                // Entire `FROM <Module>` clause is now empty -> drop its span cleanly.
+                let drop_start = line_indent_start_if_sole_prefix(src, clause.clause_start)
+                    .unwrap_or(clause.clause_start);
+                let drop_end = consume_trailing_horizontal_and_eol(src, clause.clause_end)
+                    .unwrap_or(clause.clause_end);
+                edits.push((drop_start, drop_end, String::new()));
+                continue;
+            }
+
+            remaining_existing_clauses += 1;
+
+            if kept_indices.is_empty() {
+                // All old symbols removed, replaced by newly added symbols.
+                if let (Some(first), Some(last)) = (clause.symbols.first(), clause.symbols.last()) {
+                    edits.push((first.start, last.end, to_add_here.join(", ")));
+                }
+                continue;
+            }
+
+            let last_kept = kept_indices[kept_indices.len() - 1];
+            let mut last_kept_insertion_merged = false;
+
+            for &r in &removed_indices {
+                let sym = &clause.symbols[r];
+                if r < last_kept {
+                    // There is a kept symbol after `r`: drop `sym` + its trailing comma.
+                    let after_comma = sym.trailing_comma.map_or(sym.end, |(_, c_end)| c_end);
+                    let sole_prefix = line_indent_start_if_sole_prefix(src, sym.start);
+                    let eol_after = consume_trailing_horizontal_and_eol(src, after_comma);
+                    if let (Some(line_start), Some(line_end)) = (sole_prefix, eol_after) {
+                        edits.push((line_start, line_end, String::new()));
+                    } else {
+                        let next_start = consume_horizontal_spaces(src, after_comma);
+                        edits.push((sym.start, next_start, String::new()));
+                    }
+                } else if r == last_kept + 1 {
+                    // First trailing removed symbol after `last_kept`.
+                    let prev = &clause.symbols[last_kept];
+                    let between = &src[prev.end..sym.start];
+                    let del_end = sym.trailing_comma.map_or(sym.end, |(_, c_end)| c_end);
+                    let replacement = if to_add_here.is_empty() {
+                        String::new()
+                    } else {
+                        last_kept_insertion_merged = true;
+                        format!(", {}", to_add_here.join(", "))
+                    };
+                    if between.contains("--") {
+                        // Preserve `--` comment between `last_kept` and `sym`.
+                        if let Some((c_start, c_end)) = prev.trailing_comma {
+                            edits.push((c_start, c_end, replacement));
+                        } else if !replacement.is_empty() {
+                            edits.push((prev.end, prev.end, replacement));
+                        }
+                        let sole_prefix = line_indent_start_if_sole_prefix(src, sym.start);
+                        let eol_after = consume_trailing_horizontal_and_eol(src, del_end);
+                        if let (Some(line_start), Some(line_end)) = (sole_prefix, eol_after) {
+                            edits.push((line_start, line_end, String::new()));
+                        } else {
+                            edits.push((sym.start, del_end, String::new()));
+                        }
+                    } else {
+                        edits.push((prev.end, del_end, replacement));
+                    }
+                } else {
+                    // Additional trailing removed symbol after `last_kept + 1`.
+                    let del_end = sym.trailing_comma.map_or(sym.end, |(_, c_end)| c_end);
+                    let sole_prefix = line_indent_start_if_sole_prefix(src, sym.start);
+                    let eol_after = consume_trailing_horizontal_and_eol(src, del_end);
+                    if let (Some(line_start), Some(line_end)) = (sole_prefix, eol_after) {
+                        edits.push((line_start, line_end, String::new()));
+                    } else {
+                        edits.push((sym.start, del_end, String::new()));
+                    }
+                }
+            }
+
+            if !to_add_here.is_empty() && !last_kept_insertion_merged {
+                let anchor = clause.symbols[last_kept].end;
+                edits.push((anchor, anchor, format!(", {}", to_add_here.join(", "))));
             }
         }
-        clauses.retain(|c| !c.symbols.is_empty());
 
-        // Add missing type-role imports.
+        // Collect new `FROM <Provider>` clauses for providers not yet in `IMPORTS`.
+        let mut new_clauses: Vec<RawImportClause> = Vec::new();
         for (provider, syms) in missing_to_add {
-            if let Some(existing) = clauses.iter_mut().find(|c| c.from_module == *provider) {
-                for sym in syms {
-                    if !existing.symbols.iter().any(|s| s == sym) {
-                        existing.symbols.push(sym.clone());
-                        applied.push(format!("Added missing import '{sym}' from '{provider}'"));
-                    }
-                }
-            } else {
-                let mut added_syms = Vec::new();
-                for sym in syms {
-                    added_syms.push(sym.clone());
-                    applied.push(format!("Added missing import '{sym}' from '{provider}'"));
-                }
-                clauses.push(RawImportClause {
-                    symbols: added_syms,
+            if handled_providers.contains(provider) {
+                continue;
+            }
+            let mut list = Vec::new();
+            for sym in syms {
+                list.push(sym.clone());
+                applied.push(format!("Added missing import '{sym}' from '{provider}'"));
+            }
+            if !list.is_empty() {
+                new_clauses.push(RawImportClause {
+                    symbols: list,
                     from_module: provider.clone(),
                 });
             }
@@ -1801,37 +2019,59 @@ fn rewrite_imports_block(
             return (src.to_owned(), Vec::new());
         }
 
-        let mut out = String::with_capacity(src.len() + 128);
-        if clauses.is_empty() {
-            // Drop the entire `IMPORTS ... ;` block (and one trailing newline if present).
+        let block_start = tokens[imp_start_tok].start;
+        let block_end = tokens[semi_tok].end;
+
+        // If every clause in `IMPORTS` is gone and no new clauses are added, drop the entire block.
+        if remaining_existing_clauses == 0 && new_clauses.is_empty() {
+            let drop_start =
+                line_indent_start_if_sole_prefix(src, block_start).unwrap_or(block_start);
+            let drop_end = consume_trailing_horizontal_and_eol(src, block_end).unwrap_or(block_end);
+            let mut out = String::with_capacity(src.len());
+            out.push_str(&src[..drop_start]);
+            out.push_str(&src[drop_end..]);
+            return (out, applied);
+        }
+
+        // If all existing clauses were dropped but new clauses are being added, render cleanly.
+        if remaining_existing_clauses == 0 {
+            let mut out = String::with_capacity(src.len() + 128);
             out.push_str(&src[..block_start]);
-            let mut rest = &src[block_end..];
-            if let Some(stripped) = rest.strip_prefix("\r\n") {
-                rest = stripped;
-            } else if let Some(stripped) = rest.strip_prefix('\n') {
-                rest = stripped;
-            }
-            out.push_str(rest);
-        } else {
-            out.push_str(&src[..block_start]);
-            out.push_str(&render_imports_block(&clauses));
+            out.push_str(&render_imports_block(&new_clauses));
             out.push_str(&src[block_end..]);
+            return (out, applied);
+        }
+
+        // Append any brand-new `FROM <Provider>` clauses right before `;`.
+        if !new_clauses.is_empty() {
+            let mut extra = String::new();
+            for clause in &new_clauses {
+                extra.push('\n');
+                extra.push_str("    ");
+                extra.push_str(&clause.symbols.join(", "));
+                extra.push('\n');
+                extra.push_str("        FROM ");
+                extra.push_str(&clause.from_module);
+            }
+            let semi_pos = tokens[semi_tok].start;
+            edits.push((semi_pos, semi_pos, extra));
+        }
+
+        // Apply non-overlapping edits from highest byte offset to lowest.
+        edits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        let mut out = src.to_owned();
+        for (start, end, replacement) in edits {
+            out.replace_range(start..end, &replacement);
         }
         return (out, applied);
     }
 
-    // No existing `IMPORTS` block: only possible fix is adding missing imports after `DEFINITIONS ::= BEGIN`.
+    // No header `IMPORTS` block: only possible fix is adding missing imports after `BEGIN` or `EXPORTS ...;`.
     if missing_to_add.is_empty() {
         return (src.to_owned(), Vec::new());
     }
 
-    let begin_pos = tokens
-        .windows(3)
-        .position(|w| w[0].text == "DEFINITIONS" && w[1].text == "::=" && w[2].text == "BEGIN");
-    let Some(pos) = begin_pos else {
-        return (src.to_owned(), Vec::new());
-    };
-    let mut insert_at = tokens[pos + 2].end;
+    let mut insert_at = tokens[insert_after_tok].end;
     if src[insert_at..].starts_with("\r\n") {
         insert_at += 2;
     } else if src[insert_at..].starts_with('\n') {
@@ -2092,8 +2332,8 @@ fn format_sarif(report: &LintReport) -> Result<String, TrishulError> {
         .map(|d| {
             let uri = d
                 .file
-                .clone()
-                .unwrap_or_else(|| format!("{}.mib", d.module));
+                .as_deref()
+                .map_or_else(|| format!("{}.mib", d.module), |f| f.replace('\\', "/"));
             let region = d.line.map(|l| SarifRegion {
                 start_line: l,
                 start_column: d.column,
@@ -2270,8 +2510,6 @@ fn collect_used_symbols(module: &MibModule) -> BTreeSet<String> {
         }
     }
 
-    // Well-known OID roots referenced indirectly via OID paths don't count unless explicitly referenced.
-    let _ = WELL_KNOWN_OIDS;
     used
 }
 
