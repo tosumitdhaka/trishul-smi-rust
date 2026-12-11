@@ -6,6 +6,7 @@ pub mod config;
 pub mod constants;
 pub mod error;
 pub mod model;
+pub mod parser;
 pub mod version;
 
 pub use config::{CompilerConfig, validate_mib_name, validate_source_url, validate_url};
@@ -18,4 +19,5 @@ pub use model::{
     ClosureContext, CompileMode, CompileResult, CompileStatus, Constraint, EmitOptions, IndexItem,
     MibLanguage, MibModule, MibObject, MibType, Revision, Span, TopoResult, ValidationResult,
 };
+pub use parser::sniffer::{is_mib_file, is_mib_source};
 pub use version::{VERSION, get_producer_version};

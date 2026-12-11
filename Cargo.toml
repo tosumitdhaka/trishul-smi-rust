@@ -57,6 +57,7 @@ binary-cache = ["dep:postcard"]
 full = ["cli", "zip", "parallel", "watch", "convert", "http", "binary-cache"]
 
 [dependencies]
+memchr = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
