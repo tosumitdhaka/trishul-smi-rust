@@ -34,7 +34,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Pure-Rust SMIv1/SMIv2 MIB compiler, validator, linter, and PySNMP converter emitting JSON IR Schema 1.1"
+description = "Pure-Rust SMIv1/SMIv2 MIB compiler, validator, and linter emitting JSON IR Schema 1.1"
 readme = "README.md"
 
 [lints]
@@ -46,15 +46,14 @@ path = "src/bin/tsmi.rs"
 required-features = ["cli"]
 
 [features]
-default = ["cli", "zip", "parallel", "watch", "convert"]
+default = ["cli", "zip", "parallel", "watch"]
 cli = ["dep:clap"]
 zip = ["dep:zip"]
 parallel = ["dep:rayon"]
 watch = []
-convert = []
 http = ["dep:reqwest"]
 binary-cache = ["dep:postcard"]
-full = ["cli", "zip", "parallel", "watch", "convert", "http", "binary-cache"]
+full = ["cli", "zip", "parallel", "watch", "http", "binary-cache"]
 
 [dependencies]
 memchr = "2"

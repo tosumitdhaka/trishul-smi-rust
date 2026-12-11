@@ -57,9 +57,11 @@ pub struct OidIndexResult {
 /// Validates that a sidecar filename is a safe single-segment basename (no `/`, `\`, `..`, or control chars).
 fn validate_sidecar_filename(context: &str, filename: &str) -> Result<(), TrishulError> {
     if filename.is_empty()
+        || filename == "."
         || filename.contains('/')
         || filename.contains('\\')
         || filename.contains("..")
+        || filename.contains(':')
         || filename.contains('\0')
         || filename.bytes().any(|b| b.is_ascii_control())
     {
@@ -124,7 +126,12 @@ pub fn build_manifest_bytes(
         let is_perm = permissive || artifact.module_data.compile_mode == CompileMode::Permissive;
         let (compile_mode, warning_count) = if is_perm {
             let mut unique_warnings: BTreeSet<&str> = BTreeSet::new();
-            for w in &artifact.module_data.parser_warnings {
+            for w in artifact
+                .module_data
+                .parser_warnings
+                .iter()
+                .chain(artifact.module_data.warnings.iter())
+            {
                 unique_warnings.insert(w.as_str());
             }
             (Some("permissive"), Some(unique_warnings.len()))
@@ -429,5 +436,42 @@ mod tests {
         }];
         let err = build_manifest_bytes(&meta, &artifacts, None, false).unwrap_err();
         assert!(matches!(err, TrishulError::CodeGen { .. }));
+
+        for bad in [".", "C:evil.json", "foo:bar.json"] {
+            let bad_artifacts = vec![JsonModuleArtifact {
+                module: "EVIL-MIB".to_owned(),
+                file: bad.to_owned(),
+                module_data: MibModule::default(),
+            }];
+            let err = build_manifest_bytes(&meta, &bad_artifacts, None, false).unwrap_err();
+            assert!(
+                matches!(err, TrishulError::CodeGen { .. }),
+                "should reject {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_merges_parser_and_general_warnings_for_warning_count() {
+        let meta = JsonArtifactMetadata::new(true);
+        let mut m = MibModule {
+            name: "WARN-MIB".to_owned(),
+            compile_mode: CompileMode::Permissive,
+            ..Default::default()
+        };
+        m.parser_warnings.push("dup warning".to_owned());
+        m.parser_warnings.push("parser only".to_owned());
+        m.warnings.push("dup warning".to_owned());
+        m.warnings.push("resolver only".to_owned());
+
+        let artifacts = vec![JsonModuleArtifact {
+            module: "WARN-MIB".to_owned(),
+            file: "WARN-MIB.json".to_owned(),
+            module_data: m,
+        }];
+        let bytes = build_manifest_bytes(&meta, &artifacts, None, false).unwrap();
+        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(val["modules"][0]["compile_mode"], "permissive");
+        assert_eq!(val["modules"][0]["warning_count"], 3);
     }
 }

@@ -1,17 +1,20 @@
 #![forbid(unsafe_code)]
-//! Pure-Rust SMIv1/SMIv2 MIB compiler, validator, linter, and `PySNMP` converter
+//! Pure-Rust SMIv1/SMIv2 MIB compiler, validator, and linter
 //! emitting JSON IR Schema 1.1.
 
 pub mod compiler;
 pub mod config;
 pub mod constants;
 pub mod error;
+pub mod linter;
 pub mod model;
 pub mod output;
 pub mod parser;
 pub mod reader;
 pub mod resolver;
 pub mod version;
+#[cfg(feature = "watch")]
+pub mod watch;
 
 pub use compiler::MibCompiler;
 pub use config::{CompilerConfig, validate_mib_name, validate_source_url, validate_url};
@@ -20,6 +23,11 @@ pub use constants::{
     REPRODUCIBLE_GENERATED_AT, WELL_KNOWN_OIDS, object_type_to_class,
 };
 pub use error::TrishulError;
+pub use linter::{
+    CheckId, FailLevel, FixResult, FixSource, LintConfig, LintDiagnostic, LintFormat, LintProfile,
+    LintReport, LintSeverity, apply_fixes, is_valid_named_number_label, lint_closure, lint_module,
+    read_local_fix_source, unified_diff,
+};
 pub use model::{
     ClosureContext, CompileMode, CompileResult, CompileStatus, Constraint, DuplicateEnumLabel,
     EmitOptions, IndexItem, MibLanguage, MibModule, MibObject, MibType, Revision, Span, TopoResult,
@@ -43,3 +51,5 @@ pub use resolver::{
     format_oid, resolve_oids, topological_sort, topological_sort_with_cycles,
 };
 pub use version::{VERSION, get_producer_version};
+#[cfg(feature = "watch")]
+pub use watch::{FileStamp, MibWatcher, WatchConfig, WatchEvent, WatchSummary};

@@ -562,7 +562,7 @@ cargo test --all-features --test golden_parity_tests
 
 ---
 
-### Phase 7: 12-Rule Linter, Auto-Fixer, Watch Mode & PySNMP Converter
+### Phase 7: 12-Rule Linter, Auto-Fixer & Watch Mode *(PySNMP `convert` omitted per owner decision)*
 **Files to create:**
 - `src/linter/mod.rs`, `src/linter/rules.rs`, `src/linter/fixer.rs`, `src/linter/format.rs`
 - `src/watch.rs`
@@ -589,7 +589,8 @@ cargo test --all-features --test golden_parity_tests
   - **Formatters (`format.rs`):** `text`, `json`, and `sarif` (SARIF 2.1.0).
 - **Watch Mode (`src/watch.rs`, `#[cfg(feature = "watch")]`):**
   - Debounced `(mtime_ns, size)` polling loop (`poll_interval`, `debounce_window`), cumulative import closure tracking, automatic adoption of new files.
-- **PySNMP Converter (`src/convert/pysnmp_reader.rs`, `#[cfg(feature = "convert")]`):**
+- **PySNMP Converter *(Intentionally Omitted)*:** Per owner directive, the PySNMP `.py` converter (`src/convert/` and the `convert` Cargo feature) is intentionally omitted from `trishul-smi-rust`.
+  - ~~Original scope (`src/convert/pysnmp_reader.rs`):~~
   - Pure-Rust focused Python subset parser extracting `mibBuilder.importSymbols(...)`, `MibIdentifier`, `MibScalar`, `MibTable`, `MibTableRow`, `MibTableColumn`, `NotificationType`, `ModuleIdentity`, `ObjectIdentity`, `TextualConvention`, `SingleValueConstraint`, `ValueRangeConstraint`, `ValueSizeConstraint`, `NamedValues`, `mibBuilder.exportSymbols(...)` and emitting Schema 1.1 JSON via `emitter.rs`.
 
 **Acceptance Criteria & Verification:**
