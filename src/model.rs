@@ -209,6 +209,9 @@ pub struct MibModule {
     pub warnings: Vec<String>,
     /// Parser-level warnings (e.g., permissive rescues).
     pub parser_warnings: Vec<String>,
+    /// Compilation mode used when parsing this module.
+    #[serde(default)]
+    pub compile_mode: CompileMode,
     /// Alias mappings (`requested_name -> declared_name`) for misnamed files.
     pub aliases: BTreeMap<String, String>,
     /// Symbols defined inside stripped `MACRO..END` blocks.

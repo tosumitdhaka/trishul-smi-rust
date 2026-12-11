@@ -19,5 +19,6 @@ pub use model::{
     ClosureContext, CompileMode, CompileResult, CompileStatus, Constraint, EmitOptions, IndexItem,
     MibLanguage, MibModule, MibObject, MibType, Revision, Span, TopoResult, ValidationResult,
 };
+pub use parser::smi_parser::{MAX_DEPTH, parse_mib, validate_mib};
 pub use parser::sniffer::{is_mib_file, is_mib_source};
 pub use version::{VERSION, get_producer_version};
