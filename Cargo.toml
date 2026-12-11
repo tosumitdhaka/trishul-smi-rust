@@ -44,6 +44,7 @@ workspace = true
 name = "tsmi"
 path = "src/bin/tsmi.rs"
 required-features = ["cli"]
+doc = false
 
 [[bench]]
 name = "smi_bench"

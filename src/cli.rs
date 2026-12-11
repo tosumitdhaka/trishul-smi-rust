@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -793,11 +794,12 @@ fn run_lint(args: &LintArgs) -> u8 {
     };
 
     if args.fix || args.diff {
-        let allowed_dirs: Vec<PathBuf> = if args.source.mib_dirs.is_empty() {
-            explicit_file_parents
-        } else {
-            args.source.mib_dirs.clone()
-        };
+        let mut allowed_dirs: Vec<PathBuf> = args.source.mib_dirs.clone();
+        for dir in explicit_file_parents {
+            if !allowed_dirs.contains(&dir) {
+                allowed_dirs.push(dir);
+            }
+        }
 
         let mut any_written = false;
         for target in &target_modules {
@@ -886,9 +888,10 @@ fn run_lint(args: &LintArgs) -> u8 {
     for (mod_name, origin) in &resolve_result.source_paths {
         let p = Path::new(origin);
         if p.is_file()
-            && let Ok(text) = fs::read_to_string(p)
+            && let Ok(file) = File::open(p)
+            && let Ok(Some(bytes)) = read_bounded_bytes(file, config.max_mib_size)
         {
-            source_texts.insert(mod_name.clone(), text);
+            source_texts.insert(mod_name.clone(), decode_bytes_lossy(&bytes).into_owned());
         }
     }
 
@@ -1035,17 +1038,13 @@ fn run_check(args: &CheckArgs) -> u8 {
 fn check_file_fast(path: &Path, max_size: usize) -> ValidationResult {
     match is_mib_file(path) {
         Ok(true) => {
-            let module_name = File::open(path)
-                .ok()
-                .and_then(|f| {
-                    read_bounded_bytes(f, max_size.min(64 * 1024))
-                        .ok()
-                        .flatten()
-                })
-                .and_then(|bytes| {
-                    let decoded = decode_bytes_lossy(&bytes);
-                    extract_declared_module_name(&decoded)
-                });
+            let sniff_limit = max_size.min(64 * 1024);
+            let module_name = File::open(path).ok().and_then(|f| {
+                let mut buf = Vec::new();
+                f.take(sniff_limit as u64).read_to_end(&mut buf).ok()?;
+                let decoded = decode_bytes_lossy(&buf);
+                extract_declared_module_name(&decoded)
+            });
             ValidationResult {
                 valid: true,
                 path: path.to_path_buf(),

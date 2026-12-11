@@ -411,3 +411,28 @@ fn cli_disabled_watch_feature_exits_with_code_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr_str(&out).contains("watch"));
 }
+
+#[test]
+fn cli_check_fast_extracts_module_name_for_mibs_over_64kib() {
+    let if_mib = fixtures_mibs_dir().join("IF-MIB.mib");
+    let size = fs::metadata(&if_mib).unwrap().len();
+    assert!(
+        size > 64 * 1024,
+        "expected IF-MIB.mib fixture to exceed 64 KiB (got {size} bytes)"
+    );
+
+    let out_text = run_tsmi(&["check", "--fast", if_mib.to_str().unwrap()]);
+    assert_eq!(out_text.status.code(), Some(0));
+    let text = stdout_str(&out_text);
+    assert!(text.contains("(IF-MIB)"), "expected (IF-MIB) in: {text}");
+    assert!(
+        !text.contains("(unknown)"),
+        "unexpected (unknown) in: {text}"
+    );
+
+    let out_json = run_tsmi(&["check", "--fast", "-f", "json", if_mib.to_str().unwrap()]);
+    assert_eq!(out_json.status.code(), Some(0));
+    let arr: Value = serde_json::from_str(&stdout_str(&out_json)).unwrap();
+    assert_eq!(arr[0]["valid"].as_bool(), Some(true));
+    assert_eq!(arr[0]["module_name"].as_str(), Some("IF-MIB"));
+}
