@@ -140,22 +140,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Constrained-resource, apples-to-apples benchmarks (**1 vCPU core** via `taskset -c 0`, **512 MiB** memory cap via `prlimit`, 100% offline) on `Intel Xeon 6985P-C` (`rustc 1.100.1`, `Python 3.11.2`):
 
-### Real-World 1,768-MIB Enterprise Corpus (`librenms/librenms@511b1b6`, 20 Vendor Dirs)
+### Group 1 — Rust API vs Rust Alternatives (`librenms@511b1b6`, 1,768 Real-World MIBs)
 
-| Tool | Parsed / Compiled | Total Time | Max Peak RSS | Speedup (`trishul-smi-rust`) |
+| Tool | Resolved / Compiled | Total Time | Max Peak RSS | Comparison |
 | --- | ---: | ---: | ---: | ---: |
 | **`trishul-smi-rust` (`0.1.0`, permissive)** | **1,766 / 1,768 (99.9%)** | **5.90 s** | **178.8 MB** | 1.0× |
 | `mib-rs` (`0.10.0`, permissive) | 1,768 / 1,768 (100%) | 16.28 s | 281.5 MB | **2.76× faster (-36% RSS)** |
-| Python `trishul-smi` (`0.6.1`, permissive) | 1,747 / 1,768 (98.8%) | 42.63 s | 262.4 MB | **7.23× faster (-32% RSS)** |
 | `snmp-mib` (`0.1.0`, OID/name only) | 64 / 1,768 (3.6%) | — | — | 16/20 dirs parse-errored |
 
-### Apples-to-Apples Highlights (5-Run Median, 1 vCPU / 512 MiB)
+### Group 2 — Native CLI vs Industry's Fastest C Tools (`libsmi 0.4.8` & `Net-SNMP 5.9.3`)
 
-- **In-memory parse & resolve (Rust):** `trishul-smi-rust` is **2.2×–2.8× faster** than `mib-rs 0.10.0` across all 4 synthetic corpora (`9.81 ms` vs `27.03 ms` on 50 MIBs / 2,500 objects, **-44% RSS**) and **1.03×–1.22× faster** than `snmp-mib 0.1.0` while supporting full SMIv1/SMIv2 semantics.
-- **Full JSON IR compilation vs Python `trishul-smi 0.6.1`:** **11.6×–13.4× faster** on the real-world 10-MIB core network bundle (`32.76 ms` vs `379.42 ms`, **-66% RSS**) and **14.2×–57.2× faster** across the 4 synthetic corpora.
-- **CLI startup & end-to-end:** `tsmi --help` runs in **3.44 ms** (6.8 MB RSS) vs **75.43 ms** (**21.9× faster**); cold CLI compilation is **19.1×–63.5× faster** with **70%–80% lower Peak RSS**.
+| Workload | `tsmi` Rust (`0.1.0`) | `smidump -f python` (C) | `smilint -l 3` (C) | `snmptranslate -Tp` (C) |
+| --- | ---: | ---: | ---: | ---: |
+| CLI Startup (`--version` / `-V`) | **3.43 ms** | 3.72 ms | 3.54 ms | 4.45 ms |
+| Nokia 35 TIMETRA MIBs | **1.19 s** compile / **0.65 s** lint | 4.26 s (**3.6×**) | 1.78 s (**2.8×**) | 0.76 s (OID tree only) |
+| Cisco 286 Enterprise MIBs | **1.42 s** compile / **1.12 s** lint | 44.13 s (**31.1×**) | 2.62 s (**2.4×**) | 0.31 s (OID tree only) |
 
-See [docs/benchmarks.md](docs/benchmarks.md) for the complete 20-vendor breakdown and methodology.
+### Group 3 — CLI & API vs Python `trishul-smi` (`0.6.1`) + PyO3 (`trishul-smi-rs`)
+
+| Workload | Native Rust (`0.1.0`) | PyO3 `trishul_smi_rs` (`0.1.0`) | Pure-Python `trishul-smi` (`0.6.1`) | PyO3 Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 1,768 Real-World LibreNMS MIBs | **5.90 s** (178.8 MB) | **6.23 s** (183.8 MB) | 42.63 s (262.4 MB) | **6.84×** (-30% RSS) |
+| Real-World Core 10 (`texts=ON`) | **32.76 ms** (9.3 MB) | **31.55 ms** (14.1 MB) | 379.42 ms (27.5 MB) | **12.0×** (-49% RSS) |
+| Synthetic 50 MIBs (`texts=ON`) | **23.45 ms** (10.3 MB) | **22.49 ms** (14.9 MB) | 331.99 ms (21.6 MB) | **14.8×** (-31% RSS) |
+| Cold CLI (`small` → `large`) | **4.65–29.91 ms** | — | 295.09–571.09 ms | **19.1×–63.5×** (Rust CLI) |
+
+See [docs/benchmarks.md](docs/benchmarks.md) for all 3 groups, full 20-vendor tables, and methodology, and [`crates/trishul-smi-py/`](crates/trishul-smi-py/README.md) for the PyO3 Python bindings.
 
 ## Documentation
 
