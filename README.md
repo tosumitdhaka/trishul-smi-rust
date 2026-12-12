@@ -138,23 +138,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Benchmarks
 
-Constrained-resource benchmarks (**1 vCPU core** via `taskset -c 0`, **512 MiB** memory cap via `prlimit`, 100% offline, median in-process ms & Peak RSS) on `Intel Xeon 6985P-C` (`rustc 1.100.1`, `Python 3.11.2`):
+Constrained-resource, apples-to-apples benchmarks (**1 vCPU core** via `taskset -c 0`, **512 MiB** memory cap via `prlimit`, 100% offline) on `Intel Xeon 6985P-C` (`rustc 1.100.1`, `Python 3.11.2`):
 
-| Tool / Mode | Real-World Core 10 MIBs (`librenms@511b1b6`) | Real-World Nokia 35 MIBs (`librenms@511b1b6`) | Synthetic 50 MIBs (2,500 obj) |
-| --- | ---: | ---: | ---: |
-| **`trishul-smi-rust` (resolve-only)** | **15.15 ms** (7.4 MB) | — | **9.19 ms** (7.7 MB) |
-| **`trishul-smi-rust` (compile JSON)** | **31.79 ms** (9.4 MB) | **1,018.1 ms** (143.5 MB, 35/35) | **20.35 ms** (10.2 MB) |
-| `mib-rs 0.10.0` (resolve-only) | 231.03 ms (14.9 MB) | 1,440.5 ms (234.0 MB, 35/35) | 24.04 ms (13.7 MB) |
-| `snmp-mib 0.1.0` (OID/name only) | *Parse error* (`RFC-1212`) | — | 11.38 ms (7.7 MB) |
-| Python `trishul-smi 0.6.1` (compile JSON) | 370.77 ms (27.9 MB) | 5,514.8 ms (112.9 MB, 35/35) | 334.14 ms (21.7 MB) |
-| `pysnmp 7.1.32` (`.py` load only) | 192.76 ms (26.4 MB) | — | 312.88 ms (28.3 MB) |
-| `pysmi 2.0.1` (`JsonCodeGen`) | 847.87 ms (34.1 MB) | 13,144.4 ms (162.7 MB, 35/35) | 762.07 ms (34.0 MB) |
-| `pysmi 2.0.1` (`PySnmpCodeGen`) | 1,653.32 ms (38.8 MB) | — | 3,179.47 ms (39.9 MB) |
+### Real-World 1,768-MIB Enterprise Corpus (`librenms/librenms@511b1b6`, 20 Vendor Dirs)
 
-- **312 real-world LibreNMS MIBs (`standard` + `arista` + `mimosa` + `juniper` + `nokia`):** `trishul-smi-rust --permissive` compiled **311/312 (99.7%)** in **1.54 s** vs Python `trishul-smi 0.6.1` **310/312 (99.4%)** in **9.55 s** (**6.2× faster**).
-- **CLI startup & cold compile:** `tsmi --help` runs in **3.83 ms** (7.4 MB RSS) vs **71.63 ms** (Python `tsmi`) and **164.49 ms** (`pysmi mibdump`); cold CLI compilation is **20.7×–56.4× faster** with **70%–78% lower Peak RSS**.
+| Tool | Parsed / Compiled | Total Time | Max Peak RSS | Speedup (`trishul-smi-rust`) |
+| --- | ---: | ---: | ---: | ---: |
+| **`trishul-smi-rust` (`0.1.0`, permissive)** | **1,766 / 1,768 (99.9%)** | **5.90 s** | **178.8 MB** | 1.0× |
+| `mib-rs` (`0.10.0`, permissive) | 1,768 / 1,768 (100%) | 16.28 s | 281.5 MB | **2.76× faster (-36% RSS)** |
+| Python `trishul-smi` (`0.6.1`, permissive) | 1,747 / 1,768 (98.8%) | 42.63 s | 262.4 MB | **7.23× faster (-32% RSS)** |
+| `snmp-mib` (`0.1.0`, OID/name only) | 64 / 1,768 (3.6%) | — | — | 16/20 dirs parse-errored |
 
-See [docs/benchmarks.md](docs/benchmarks.md) for the complete constrained-resource methodology, all 312 LibreNMS MIBs, synthetic corpora, and warm-cache results.
+### Apples-to-Apples Highlights (5-Run Median, 1 vCPU / 512 MiB)
+
+- **In-memory parse & resolve (Rust):** `trishul-smi-rust` is **2.2×–2.8× faster** than `mib-rs 0.10.0` across all 4 synthetic corpora (`9.81 ms` vs `27.03 ms` on 50 MIBs / 2,500 objects, **-44% RSS**) and **1.03×–1.22× faster** than `snmp-mib 0.1.0` while supporting full SMIv1/SMIv2 semantics.
+- **Full JSON IR compilation vs Python `trishul-smi 0.6.1`:** **11.6×–13.4× faster** on the real-world 10-MIB core network bundle (`32.76 ms` vs `379.42 ms`, **-66% RSS**) and **14.2×–57.2× faster** across the 4 synthetic corpora.
+- **CLI startup & end-to-end:** `tsmi --help` runs in **3.44 ms** (6.8 MB RSS) vs **75.43 ms** (**21.9× faster**); cold CLI compilation is **19.1×–63.5× faster** with **70%–80% lower Peak RSS**.
+
+See [docs/benchmarks.md](docs/benchmarks.md) for the complete 20-vendor breakdown and methodology.
+
+## Documentation
+
+- [Documentation Index](docs/index.md)
+- [CLI Reference (`tsmi`)](docs/cli.md)
+- [Rust Library API Guide](docs/rust-api.md)
+- [Linting & Auto-Fix Reference](docs/linting.md)
+- [JSON IR Schema 1.1 & Bundles](docs/json-bundles.md)
+- [Architecture & Security Guarantees](docs/architecture.md)
+- [Benchmarks & Performance Reference](docs/benchmarks.md)
 
 ## License
 
