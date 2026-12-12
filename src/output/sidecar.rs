@@ -29,6 +29,15 @@ pub struct JsonModuleArtifact {
     pub module_data: MibModule,
 }
 
+/// Borrowed view of an emitted JSON module artifact used internally by [`crate::compiler::MibCompiler`]
+/// to avoid cloning [`MibModule`] ASTs during sidecar generation.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct JsonModuleArtifactRef<'a> {
+    pub(crate) module: &'a str,
+    pub(crate) file: &'a str,
+    pub(crate) module_data: &'a MibModule,
+}
+
 /// A single entry in `oid_index.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OidIndexEntry {
@@ -75,13 +84,15 @@ fn validate_sidecar_filename(context: &str, filename: &str) -> Result<(), Trishu
 
 /// Collapses duplicate artifact writes targeting the same on-disk filename (last wins)
 /// and returns a deterministically sorted slice by `(module, file)`.
-fn final_artifacts(modules: &[JsonModuleArtifact]) -> Vec<&JsonModuleArtifact> {
-    let mut by_file: BTreeMap<&str, &JsonModuleArtifact> = BTreeMap::new();
-    for artifact in modules {
-        by_file.insert(artifact.file.as_str(), artifact);
+fn final_artifacts_refs<'a>(
+    modules: &[JsonModuleArtifactRef<'a>],
+) -> Vec<JsonModuleArtifactRef<'a>> {
+    let mut by_file: BTreeMap<&'a str, JsonModuleArtifactRef<'a>> = BTreeMap::new();
+    for &artifact in modules {
+        by_file.insert(artifact.file, artifact);
     }
-    let mut list: Vec<&JsonModuleArtifact> = by_file.into_values().collect();
-    list.sort_by(|a, b| a.module.cmp(&b.module).then_with(|| a.file.cmp(&b.file)));
+    let mut list: Vec<JsonModuleArtifactRef<'a>> = by_file.into_values().collect();
+    list.sort_by(|a, b| a.module.cmp(b.module).then_with(|| a.file.cmp(b.file)));
     list
 }
 
@@ -118,11 +129,28 @@ pub fn build_manifest_bytes(
     oid_index_filename: Option<&str>,
     permissive: bool,
 ) -> Result<Vec<u8>, TrishulError> {
-    let artifacts = final_artifacts(modules);
+    let refs: Vec<JsonModuleArtifactRef<'_>> = modules
+        .iter()
+        .map(|a| JsonModuleArtifactRef {
+            module: a.module.as_str(),
+            file: a.file.as_str(),
+            module_data: &a.module_data,
+        })
+        .collect();
+    build_manifest_bytes_refs(metadata, &refs, oid_index_filename, permissive)
+}
+
+pub(crate) fn build_manifest_bytes_refs(
+    metadata: &JsonArtifactMetadata,
+    modules: &[JsonModuleArtifactRef<'_>],
+    oid_index_filename: Option<&str>,
+    permissive: bool,
+) -> Result<Vec<u8>, TrishulError> {
+    let artifacts = final_artifacts_refs(modules);
     let mut manifest_modules = Vec::with_capacity(artifacts.len());
 
     for artifact in artifacts {
-        validate_sidecar_filename(MANIFEST_FILENAME, &artifact.file)?;
+        validate_sidecar_filename(MANIFEST_FILENAME, artifact.file)?;
         let is_perm = permissive || artifact.module_data.compile_mode == CompileMode::Permissive;
         let (compile_mode, warning_count) = if is_perm {
             let mut unique_warnings: BTreeSet<&str> = BTreeSet::new();
@@ -139,8 +167,8 @@ pub fn build_manifest_bytes(
             (None, None)
         };
         manifest_modules.push(ManifestModuleEntry {
-            module: &artifact.module,
-            file: &artifact.file,
+            module: artifact.module,
+            file: artifact.file,
             compile_mode,
             warning_count,
         });
@@ -251,17 +279,32 @@ pub fn build_oid_index(
     metadata: &JsonArtifactMetadata,
     modules: &[JsonModuleArtifact],
 ) -> Result<OidIndexResult, TrishulError> {
-    let artifacts = final_artifacts(modules);
+    let refs: Vec<JsonModuleArtifactRef<'_>> = modules
+        .iter()
+        .map(|a| JsonModuleArtifactRef {
+            module: a.module.as_str(),
+            file: a.file.as_str(),
+            module_data: &a.module_data,
+        })
+        .collect();
+    build_oid_index_refs(metadata, &refs)
+}
+
+pub(crate) fn build_oid_index_refs(
+    metadata: &JsonArtifactMetadata,
+    modules: &[JsonModuleArtifactRef<'_>],
+) -> Result<OidIndexResult, TrishulError> {
+    let artifacts = final_artifacts_refs(modules);
     let mut oid_map: BTreeMap<Vec<u32>, (String, OidIndexEntry)> = BTreeMap::new();
     let mut duplicate_modules: BTreeMap<Vec<u32>, (String, BTreeSet<String>)> = BTreeMap::new();
 
     for artifact in artifacts {
-        let nodetypes = derive_nodetypes(&artifact.module_data);
+        let nodetypes = derive_nodetypes(artifact.module_data);
         for obj in artifact.module_data.objects.values() {
             let Some(oid_str) = runtime_oid(obj) else {
                 continue;
             };
-            let entry = make_oid_index_entry(&artifact.module, obj, &nodetypes);
+            let entry = make_oid_index_entry(artifact.module, obj, &nodetypes);
             merge_oid_index_entry(
                 &mut oid_map,
                 &mut duplicate_modules,
@@ -274,7 +317,7 @@ pub fn build_oid_index(
             let Some(oid_str) = runtime_oid(notif) else {
                 continue;
             };
-            let entry = make_oid_index_entry(&artifact.module, notif, &nodetypes);
+            let entry = make_oid_index_entry(artifact.module, notif, &nodetypes);
             merge_oid_index_entry(
                 &mut oid_map,
                 &mut duplicate_modules,

@@ -18,7 +18,7 @@ use crate::config::{CompilerConfig, validate_mib_name};
 use crate::constants::BASE_MIBS;
 use crate::error::TrishulError;
 use crate::model::{ClosureContext, CompileMode, MibModule, TopoResult};
-use crate::parser::smi_parser::parse_mib;
+use crate::parser::smi_parser::parse_mib_with_options;
 use crate::reader::{MibReader, sha256_hex};
 
 /// Complete result produced by [`MibResolver::resolve`].
@@ -277,6 +277,7 @@ impl<'a> MibResolver<'a> {
         frontier.iter().map(|n| self.fetch_and_parse(n)).collect()
     }
 
+    #[allow(clippy::too_many_lines)]
     fn fetch_and_parse(&self, requested: &str) -> WaveOutcome {
         match self.reader.fetch(requested) {
             Ok(fetched) => {
@@ -330,7 +331,11 @@ impl<'a> MibResolver<'a> {
                     }
                 }
 
-                match parse_mib(&fetched.content, self.compile_mode) {
+                match parse_mib_with_options(
+                    &fetched.content,
+                    self.compile_mode,
+                    !self.include_texts,
+                ) {
                     Ok(mut module) => {
                         if module.name != requested {
                             module

@@ -1,7 +1,6 @@
 //! PyO3 Python bindings for `trishul-smi`, the pure-Rust SMIv1/SMIv2 MIB
 //! compiler, validator, and linter.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -10,8 +9,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use trishul_smi::{
-    CompileMode, CompileStatus, CompilerConfig, FileReader, LintConfig, LintProfile, MibCompiler,
-    MibResolver, ReaderChain, TrishulError, ZipReader, get_producer_version, lint_closure,
+    CompileMode, CompileStatus, CompilerConfig, FileReader, LintConfig, LintProfile, LintReport,
+    MibCompiler, MibResolver, ReaderChain, TrishulError, ZipReader, get_producer_version,
+    lint_module,
 };
 
 fn trishul_err_to_py(err: TrishulError) -> PyErr {
@@ -251,23 +251,41 @@ fn lint_modules<'py>(
             let root_refs: Vec<&str> = mib_names.iter().map(String::as_str).collect();
             let resolution = resolver.resolve(&root_refs)?;
 
-            let mut source_texts: BTreeMap<String, String> = BTreeMap::new();
-            for (mod_name, origin) in &resolution.source_paths {
-                let p = Path::new(origin);
-                if p.is_file()
-                    && let Ok(text) = std::fs::read_to_string(p)
-                {
-                    source_texts.insert(mod_name.clone(), text);
-                }
+            // Stream source text one target module at a time, skipping transitive dependencies.
+            let mut report = LintReport::default();
+            for target in &mib_names {
+                let resolved = resolution
+                    .context
+                    .aliases
+                    .get(target)
+                    .map_or(target.as_str(), String::as_str);
+                let Some(module) = resolution.context.modules.get(resolved) else {
+                    continue;
+                };
+                report.modules_checked.push(module.name.clone());
+                let file = resolution
+                    .source_paths
+                    .get(&module.name)
+                    .map(String::as_str);
+                let source_text = file.and_then(|origin| {
+                    let p = Path::new(origin);
+                    if p.is_file() {
+                        std::fs::read_to_string(p).ok()
+                    } else {
+                        None
+                    }
+                });
+                let diags = lint_module(
+                    module,
+                    &resolution.context,
+                    &lint_config,
+                    file,
+                    source_text.as_deref(),
+                );
+                report.diagnostics.extend(diags);
             }
 
-            Ok::<_, TrishulError>(lint_closure(
-                &resolution.context,
-                &mib_names,
-                &lint_config,
-                &resolution.source_paths,
-                &source_texts,
-            ))
+            Ok::<_, TrishulError>(report)
         })
         .map_err(trishul_err_to_py)?;
 

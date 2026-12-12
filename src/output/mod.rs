@@ -5,7 +5,7 @@ pub mod sidecar;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +16,7 @@ pub use sidecar::{
     JsonModuleArtifact, MANIFEST_FILENAME, OID_INDEX_FILENAME, OidIndexEntry, OidIndexResult,
     build_manifest_bytes, build_oid_index, build_oid_index_bytes,
 };
+pub(crate) use sidecar::{JsonModuleArtifactRef, build_manifest_bytes_refs, build_oid_index_refs};
 
 use crate::constants::{
     GENERATED_BY, JSON_IR_SCHEMA_VERSION, REPRODUCIBLE_GENERATED_AT, object_type_to_class,
@@ -209,12 +210,15 @@ pub(crate) fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
     s.len() >= prefix.len() && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-/// Atomically writes `data` to `target` via a same-directory temp file and rename.
-pub(crate) fn atomic_write_file(
+/// Atomically writes to `target` via a same-directory buffered temp file and rename.
+pub(crate) fn atomic_write_with<F>(
     module: &str,
     target: &Path,
-    data: &[u8],
-) -> Result<(), TrishulError> {
+    write_fn: F,
+) -> Result<(), TrishulError>
+where
+    F: FnOnce(&mut BufWriter<File>) -> Result<(), TrishulError>,
+{
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     let file_name = target
         .file_name()
@@ -224,14 +228,21 @@ pub(crate) fn atomic_write_file(
     let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_path = parent.join(format!(".{file_name}.{pid}.{seq}.tmp"));
 
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = File::create(&tmp_path)?;
-        f.write_all(data)?;
-        f.flush()?;
-        Ok(())
-    })();
+    let file = File::create(&tmp_path).map_err(|err| TrishulError::Writer {
+        module: module.to_owned(),
+        path: target.to_path_buf(),
+        source: Arc::new(err),
+    })?;
+    let mut writer = BufWriter::with_capacity(64 * 1024, file);
 
-    if let Err(err) = write_res {
+    if let Err(err) = write_fn(&mut writer) {
+        drop(writer);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = writer.flush() {
+        drop(writer);
         let _ = fs::remove_file(&tmp_path);
         return Err(TrishulError::Writer {
             module: module.to_owned(),
@@ -239,6 +250,7 @@ pub(crate) fn atomic_write_file(
             source: Arc::new(err),
         });
     }
+    drop(writer);
 
     let mut last_err = None;
     for attempt in 0..MAX_RENAME_RETRIES {
@@ -266,6 +278,21 @@ pub(crate) fn atomic_write_file(
         module: module.to_owned(),
         path: target.to_path_buf(),
         source: Arc::new(source),
+    })
+}
+
+/// Atomically writes `data` to `target` via a same-directory temp file and rename.
+pub(crate) fn atomic_write_file(
+    module: &str,
+    target: &Path,
+    data: &[u8],
+) -> Result<(), TrishulError> {
+    atomic_write_with(module, target, |writer| {
+        writer.write_all(data).map_err(|err| TrishulError::Writer {
+            module: module.to_owned(),
+            path: target.to_path_buf(),
+            source: Arc::new(err),
+        })
     })
 }
 

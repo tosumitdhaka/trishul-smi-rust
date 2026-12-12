@@ -1,6 +1,7 @@
 //! Core constants for SMIv1/SMIv2 compilation, OID resolution, and JSON IR v1.1.
 
-/// The 10 base RFC SMI modules recognized without external resolution.
+/// The 11 base RFC SMI modules (including legacy `RFC-1213` alias for `RFC1213-MIB`)
+/// recognized without external resolution.
 pub const BASE_MIBS: &[&str] = &[
     "SNMPv2-SMI",
     "SNMPv2-TC",
@@ -10,6 +11,7 @@ pub const BASE_MIBS: &[&str] = &[
     "SNMPv2-TC-v1",
     "RFC1155-SMI",
     "RFC1213-MIB",
+    "RFC-1213",
     "RFC-1212",
     "RFC-1215",
 ];
@@ -79,8 +81,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base_mibs_exact_ten() {
-        assert_eq!(BASE_MIBS.len(), 10);
+    fn base_mibs_exact_eleven() {
+        assert_eq!(BASE_MIBS.len(), 11);
         let expected = [
             "SNMPv2-SMI",
             "SNMPv2-TC",
@@ -90,6 +92,7 @@ mod tests {
             "SNMPv2-TC-v1",
             "RFC1155-SMI",
             "RFC1213-MIB",
+            "RFC-1213",
             "RFC-1212",
             "RFC-1215",
         ];

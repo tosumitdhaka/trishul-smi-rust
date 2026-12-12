@@ -16,9 +16,9 @@ use crate::model::{
     Revision, Span, ValidationResult,
 };
 use crate::parser::diagnostics::{
-    ParseErrorBuilder, hint_missing_assign, hint_missing_end, hint_permissive_descriptor,
-    hint_permissive_empty_radix, hint_permissive_enum, hint_permissive_trailing_comma,
-    hint_recursion_depth, hint_trailing_hyphen,
+    ParseErrorBuilder, hint_missing_assign, hint_missing_end, hint_permissive_c_hex,
+    hint_permissive_descriptor, hint_permissive_empty_radix, hint_permissive_enum,
+    hint_permissive_trailing_comma, hint_recursion_depth, hint_trailing_hyphen,
 };
 use crate::parser::lexer::{Keyword, Lexer, LineIndex, Token, TokenKind, decode_bytes_lossy};
 use crate::parser::preprocessor::strip_macros;
@@ -33,6 +33,17 @@ pub const MAX_DEPTH: usize = 128;
 /// Returns [`TrishulError::Parse`] if lexing or parsing fails under the
 /// requested [`CompileMode`], or if nesting exceeds [`MAX_DEPTH`].
 pub fn parse_mib(source: &str, mode: CompileMode) -> Result<MibModule, TrishulError> {
+    parse_mib_with_options(source, mode, false)
+}
+
+/// Internal parser entry point that optionally elides descriptive text clauses
+/// (`DESCRIPTION`, `REFERENCE`, `ORGANIZATION`, `CONTACT-INFO`) at parse time
+/// when `skip_texts` is `true`, avoiding heap allocations for `--no-texts`.
+pub(crate) fn parse_mib_with_options(
+    source: &str,
+    mode: CompileMode,
+    skip_texts: bool,
+) -> Result<MibModule, TrishulError> {
     let stripped = strip_macros(source);
     let language = detect_dialect(&stripped.cleaned);
     let src_bytes = stripped.cleaned.as_bytes();
@@ -47,6 +58,7 @@ pub fn parse_mib(source: &str, mode: CompileMode) -> Result<MibModule, TrishulEr
         pos: 0,
         depth: 0,
         mode,
+        skip_texts,
         module: MibModule {
             language,
             compile_mode: mode,
@@ -119,6 +131,7 @@ struct Parser<'a> {
     pos: usize,
     depth: usize,
     mode: CompileMode,
+    skip_texts: bool,
     module: MibModule,
 }
 
@@ -370,6 +383,20 @@ impl<'a> Parser<'a> {
         let tok = self.expect_kind(TokenKind::StringLiteral, "quoted string")?;
         let inner = tok.string_contents().unwrap_or_default();
         Ok(decode_bytes_lossy(inner).into_owned())
+    }
+
+    fn skip_string(&mut self) -> Result<(), TrishulError> {
+        let _ = self.expect_kind(TokenKind::StringLiteral, "quoted string")?;
+        Ok(())
+    }
+
+    fn expect_text_string(&mut self) -> Result<Option<String>, TrishulError> {
+        if self.skip_texts {
+            self.skip_string()?;
+            Ok(None)
+        } else {
+            self.expect_string().map(Some)
+        }
     }
 
     fn expect_i64(&mut self) -> Result<(Token<'a>, i64), TrishulError> {
@@ -655,15 +682,15 @@ impl<'a> Parser<'a> {
             if self.eat_keyword(Keyword::LastUpdated) {
                 last_updated = Some(self.expect_string()?);
             } else if self.eat_keyword(Keyword::Organization) {
-                organization = Some(self.expect_string()?);
+                organization = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::ContactInfo) {
-                contact_info = Some(self.expect_string()?);
+                contact_info = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Description) {
-                description = Some(self.expect_string()?);
+                description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Revision) {
                 let date = self.expect_string()?;
                 let rev_desc = if self.eat_keyword(Keyword::Description) {
-                    Some(self.expect_string()?)
+                    self.expect_text_string()?
                 } else {
                     None
                 };
@@ -723,9 +750,9 @@ impl<'a> Parser<'a> {
                 let (_, s) = self.expect_ident()?;
                 status = Some(s);
             } else if self.eat_keyword(Keyword::Description) {
-                description = Some(self.expect_string()?);
+                description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                reference = Some(self.expect_string()?);
+                reference = self.expect_text_string()?;
             } else {
                 return Err(self.error_here(&["STATUS", "DESCRIPTION", "REFERENCE", "::="], None));
             }
@@ -777,9 +804,9 @@ impl<'a> Parser<'a> {
                 let (_, st) = self.expect_ident()?;
                 obj.status = Some(st);
             } else if self.eat_keyword(Keyword::Description) {
-                obj.description = Some(self.expect_string()?);
+                obj.description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                obj.reference = Some(self.expect_string()?);
+                obj.reference = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Index) {
                 obj.index = self.parse_index_clause(&name)?;
             } else if self.eat_keyword(Keyword::Augments) {
@@ -843,9 +870,9 @@ impl<'a> Parser<'a> {
                 let (_, st) = self.expect_ident()?;
                 obj.status = Some(st);
             } else if self.eat_keyword(Keyword::Description) {
-                obj.description = Some(self.expect_string()?);
+                obj.description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                obj.reference = Some(self.expect_string()?);
+                obj.reference = self.expect_text_string()?;
             } else {
                 return Err(self.error_here(
                     &["OBJECTS", "STATUS", "DESCRIPTION", "REFERENCE", "::="],
@@ -884,9 +911,9 @@ impl<'a> Parser<'a> {
             } else if self.eat_keyword(Keyword::Variables) {
                 obj.members = self.parse_ident_brace_list("VARIABLES")?;
             } else if self.eat_keyword(Keyword::Description) {
-                obj.description = Some(self.expect_string()?);
+                obj.description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                obj.reference = Some(self.expect_string()?);
+                obj.reference = self.expect_text_string()?;
             } else {
                 return Err(self.error_here(
                     &["ENTERPRISE", "VARIABLES", "DESCRIPTION", "REFERENCE", "::="],
@@ -927,9 +954,9 @@ impl<'a> Parser<'a> {
                 let (_, st) = self.expect_ident()?;
                 obj.status = Some(st);
             } else if self.eat_keyword(Keyword::Description) {
-                obj.description = Some(self.expect_string()?);
+                obj.description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                obj.reference = Some(self.expect_string()?);
+                obj.reference = self.expect_text_string()?;
             } else {
                 return Err(self.error_here(
                     &[
@@ -974,9 +1001,9 @@ impl<'a> Parser<'a> {
                 let (_, st) = self.expect_ident()?;
                 obj.status = Some(st);
             } else if self.eat_keyword(Keyword::Description) {
-                obj.description = Some(self.expect_string()?);
+                obj.description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                obj.reference = Some(self.expect_string()?);
+                obj.reference = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Module) {
                 // Optional module name (when omitted, refers to the current module).
                 if let Some(tok) = self.peek()
@@ -1022,7 +1049,7 @@ impl<'a> Parser<'a> {
                 let (_, grp) = self.expect_ident()?;
                 self.module.referenced_symbols.insert(grp);
                 self.expect_keyword(Keyword::Description)?;
-                let _ = self.expect_string()?;
+                self.skip_string()?;
             } else if self.eat_keyword(Keyword::Object) {
                 let (_, target) = self.expect_ident()?;
                 self.module.referenced_symbols.insert(target.clone());
@@ -1037,7 +1064,7 @@ impl<'a> Parser<'a> {
                     } else if self.eat_keyword(Keyword::MinAccess) {
                         let (_, _) = self.expect_ident()?;
                     } else if self.eat_keyword(Keyword::Description) {
-                        let _ = self.expect_string()?;
+                        self.skip_string()?;
                         break;
                     } else {
                         return Err(self.error_here(
@@ -1069,14 +1096,14 @@ impl<'a> Parser<'a> {
 
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(Keyword::ProductRelease) {
-                let _ = self.expect_string()?;
+                self.skip_string()?;
             } else if self.eat_keyword(Keyword::Status) {
                 let (_, st) = self.expect_ident()?;
                 obj.status = Some(st);
             } else if self.eat_keyword(Keyword::Description) {
-                obj.description = Some(self.expect_string()?);
+                obj.description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                obj.reference = Some(self.expect_string()?);
+                obj.reference = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Supports) {
                 let (_, mod_ref) = self.expect_ident()?;
                 self.module.referenced_symbols.insert(mod_ref);
@@ -1131,7 +1158,7 @@ impl<'a> Parser<'a> {
             } else if self.eat_keyword(Keyword::Defval) {
                 let _ = self.parse_defval()?;
             } else if self.eat_keyword(Keyword::Description) {
-                let _ = self.expect_string()?;
+                self.skip_string()?;
                 break;
             } else {
                 return Err(self.error_here(
@@ -1215,9 +1242,9 @@ impl<'a> Parser<'a> {
                 let (_, st) = self.expect_ident()?;
                 tc.status = Some(st);
             } else if self.eat_keyword(Keyword::Description) {
-                tc.description = Some(self.expect_string()?);
+                tc.description = self.expect_text_string()?;
             } else if self.eat_keyword(Keyword::Reference) {
-                let _ = self.expect_string()?;
+                self.skip_string()?;
             } else if self.eat_keyword(Keyword::Syntax) {
                 let parsed = self.parse_type_expr(&name)?;
                 tc.base_type = parsed.base_type;
@@ -1487,8 +1514,46 @@ impl<'a> Parser<'a> {
         if let Some(tok) = self.peek().copied() {
             match tok.kind {
                 TokenKind::Number => {
-                    let (_, v) = self.expect_i64()?;
-                    return Ok(json!(v));
+                    self.advance();
+                    if let Some(v) = tok.parse_i64() {
+                        return Ok(json!(v));
+                    }
+                    if let Some(v) = tok.parse_u64() {
+                        return Ok(serde_json::Value::from(v));
+                    }
+                    return Err(self.error_at_token(&tok, &["64-bit integer"], None));
+                }
+                TokenKind::CHexLiteral => {
+                    let raw_text = tok.as_str_lossy().into_owned();
+                    match self.mode {
+                        CompileMode::Strict => {
+                            return Err(self.error_at_token(
+                                &tok,
+                                &["integer", "MIN", "MAX"],
+                                Some(hint_permissive_c_hex(&raw_text)),
+                            ));
+                        }
+                        CompileMode::Permissive => {
+                            self.advance();
+                            let Some(val_u64) = tok.parse_c_hex_u64() else {
+                                return Err(self.error_at_token(
+                                    &tok,
+                                    &["64-bit hexadecimal integer"],
+                                    None,
+                                ));
+                            };
+                            self.record_warning(
+                                &tok,
+                                format!(
+                                    "C-style hexadecimal literal '{raw_text}' used as range bound"
+                                ),
+                            );
+                            if let Ok(val_i64) = i64::try_from(val_u64) {
+                                return Ok(json!(val_i64));
+                            }
+                            return Ok(serde_json::Value::from(val_u64));
+                        }
+                    }
                 }
                 TokenKind::HexString | TokenKind::BinString => {
                     self.advance();
@@ -1700,5 +1765,120 @@ END
         assert!(module.objects.contains_key("minimalMIB"));
         assert!(module.objects.contains_key("minimalScalar"));
         assert_eq!(module.parser_warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn parses_counter64_u64_range_bound_in_strict_mode() {
+        let src = "
+TEST-C64-MIB DEFINITIONS ::= BEGIN
+Counter64 ::=
+    [APPLICATION 6]
+        IMPLICIT INTEGER (0..18446744073709551615)
+END
+";
+        let module = parse_mib(src, CompileMode::Strict).expect("u64 range bound should parse");
+        let c64 = module.types.get("Counter64").expect("Counter64 type");
+        assert_eq!(c64.constraints.len(), 1);
+        assert_eq!(c64.constraints[0].kind, "range");
+        assert_eq!(
+            c64.constraints[0].data,
+            serde_json::json!([[0, 18_446_744_073_709_551_615_u64]])
+        );
+        assert_eq!(module.parser_warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn c_style_hex_literal_rejected_in_strict_and_accepted_in_permissive() {
+        let src = r#"
+TEST-HEX-MIB DEFINITIONS ::= BEGIN
+IMPORTS
+    OBJECT-TYPE, Unsigned32, enterprises
+        FROM SNMPv2-SMI;
+
+testObj OBJECT-TYPE
+    SYNTAX Unsigned32 (0 .. 0xffffffff)
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "C-style hex upper bound"
+    ::= { enterprises 1 }
+
+testU64Hex OBJECT-TYPE
+    SYNTAX Counter64 (0 .. 0xffffffffffffffff)
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "C-style 64-bit hex upper bound"
+    ::= { enterprises 2 }
+END
+"#;
+        assert!(
+            parse_mib(src, CompileMode::Strict).is_err(),
+            "strict mode must reject C-style 0x hex literals"
+        );
+
+        let module =
+            parse_mib(src, CompileMode::Permissive).expect("permissive mode should accept 0x hex");
+        let obj = module.objects.get("testObj").expect("testObj");
+        assert_eq!(obj.constraints.len(), 1);
+        assert_eq!(obj.constraints[0].kind, "range");
+        assert_eq!(
+            obj.constraints[0].data,
+            serde_json::json!([[0, 4_294_967_295_u64]])
+        );
+
+        let obj64 = module.objects.get("testU64Hex").expect("testU64Hex");
+        assert_eq!(obj64.constraints.len(), 1);
+        assert_eq!(
+            obj64.constraints[0].data,
+            serde_json::json!([[0, 18_446_744_073_709_551_615_u64]])
+        );
+
+        assert_eq!(module.parser_warnings.len(), 2);
+        assert!(
+            module.parser_warnings[0].contains("0xffffffff"),
+            "warning should mention 0xffffffff: {:?}",
+            module.parser_warnings
+        );
+    }
+
+    #[test]
+    fn skip_texts_elides_descriptions_and_matches_no_texts_json_byte_for_byte() {
+        use crate::output::JsonFormatter;
+
+        let src = include_str!("../../tests/fixtures/mibs/IF-MIB.mib");
+        let full_mod = parse_mib(src, CompileMode::Strict).expect("IF-MIB should parse");
+        let elided_mod = parse_mib_with_options(src, CompileMode::Strict, true)
+            .expect("IF-MIB should parse with skip_texts=true");
+
+        assert!(full_mod.description.is_some());
+        assert!(full_mod.organization.is_some());
+        assert!(full_mod.contactinfo.is_some());
+
+        assert!(elided_mod.description.is_none());
+        assert!(elided_mod.organization.is_none());
+        assert!(elided_mod.contactinfo.is_none());
+        assert_eq!(elided_mod.lastupdated, full_mod.lastupdated);
+        assert_eq!(elided_mod.revisions.len(), full_mod.revisions.len());
+        assert!(elided_mod.revisions.iter().all(|r| r.description.is_none()));
+        assert!(
+            elided_mod
+                .objects
+                .values()
+                .all(|o| o.description.is_none() && o.reference.is_none())
+        );
+        assert!(
+            elided_mod
+                .notifications
+                .values()
+                .all(|n| n.description.is_none() && n.reference.is_none())
+        );
+        assert!(elided_mod.types.values().all(|t| t.description.is_none()));
+
+        let formatter = JsonFormatter::new(false, true);
+        let json_from_full = formatter.format(&full_mod).expect("format full");
+        let json_from_elided = formatter.format(&elided_mod).expect("format elided");
+        assert_eq!(
+            json_from_full, json_from_elided,
+            "skip_texts=true must produce byte-for-byte identical --no-texts JSON output"
+        );
     }
 }
