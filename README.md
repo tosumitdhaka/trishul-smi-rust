@@ -2,17 +2,21 @@
 
 # trishul-smi-rust
 
-**Pure-Rust, zero-`unsafe` SMIv1/SMIv2 MIB compiler, structural validator, and semantic linter.**  
-Emits deterministic **JSON IR Schema 1.1** bundles for Rust, Python, and C/CLI SNMP pipelines.
+**Pure-Rust, zero-`unsafe` SMIv1/SMIv2 MIB compiler, structural validator, and semantic linter.**
 
-[![CI](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml)
-[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
-[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://doc.rust-lang.org/nomicon/)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B%20(PyO3)-blue.svg)](crates/trishul-smi-py/README.md)
-[![Schema 1.1](https://img.shields.io/badge/JSON%20IR-Schema%201.1-informational.svg)](docs/json-bundles.md)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-smi-rust/ci.yml?branch=main&style=flat)](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml)
+[![MSRV](https://img.shields.io/badge/MSRV-1.88-E8792A?style=flat)](Cargo.toml)
+[![Unsafe](https://img.shields.io/badge/unsafe-forbidden-16A34A?style=flat)](#security--hardening)
+[![JSON IR](https://img.shields.io/badge/JSON%20IR-Schema%201.1-2563EB?style=flat)](https://github.com/tosumitdhaka/trishul-smi)
+[![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-smi-rust?style=flat&color=16A34A)](LICENSE)<br/>
+[![Python PyO3](https://img.shields.io/badge/Python-3.10%2B%20%28PyO3%29-0EA5E9?style=flat)](#installation)
+[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-smi-rust?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-smi-rust/stargazers)
 
-[Why Trishul SMI](#why-trishul-smi) · [Benchmarks](#benchmarks) · [Installation](#installation) · [Quickstart](#quickstart) · [JSON IR Output](#json-ir-schema-11-output) · [Security](#security--hardening) · [Documentation](#documentation)
+**21.4× faster** than libsmi · **10.5× faster** than Python · **0 `unsafe`** Rust · **12-rule** SARIF linter
+
+[Why trishul-smi-rust](#why-trishul-smi-rust) · [Benchmarks](#benchmarks) · [Installation](#installation) · [Quickstart](#quickstart) · [Docs](#documentation) · [Python Edition](https://github.com/tosumitdhaka/trishul-smi)
+
+<sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · Commercial support: <a href="https://www.trishul-dev.com/hire">trishul-dev.com/hire</a></sub>
 
 </div>
 
