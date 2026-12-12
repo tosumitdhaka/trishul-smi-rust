@@ -117,7 +117,14 @@ impl ZipReader {
                 source: Arc::new(std::io::Error::new(ErrorKind::InvalidData, err.to_string())),
             })?;
 
-            let entry_name = entry.name().to_owned();
+            let entry_name = entry
+                .name()
+                .map_err(|err| TrishulError::Writer {
+                    module: mib_name.to_owned(),
+                    path: self.archive_path.clone(),
+                    source: Arc::new(std::io::Error::new(ErrorKind::InvalidData, err.to_string())),
+                })?
+                .into_owned();
             let unix_mode = entry.unix_mode();
             self.validate_entry_safety(&entry_name, unix_mode, mib_name)?;
 
