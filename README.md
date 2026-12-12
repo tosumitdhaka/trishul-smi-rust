@@ -148,13 +148,15 @@ Constrained-resource, apples-to-apples benchmarks (**1 vCPU core** via `taskset 
 | `mib-rs` (`0.10.0`, permissive) | 1,768 / 1,768 (100%) | 16.28 s | 281.5 MB | **2.76× faster (-36% RSS)** |
 | `snmp-mib` (`0.1.0`, OID/name only) | 64 / 1,768 (3.6%) | — | — | 16/20 dirs parse-errored |
 
-### Group 2 — Native CLI vs Industry's Fastest C Tools (`libsmi 0.4.8` & `Net-SNMP 5.9.3`)
+### Group 2 — Native CLI vs Industry's Fastest C Tools (`1,768` LibreNMS MIBs, Feature-Wise)
 
-| Workload | `tsmi` Rust (`0.1.0`) | `smidump -f python` (C) | `smilint -l 3` (C) | `snmptranslate -Tp` (C) |
-| --- | ---: | ---: | ---: | ---: |
-| CLI Startup (`--version` / `-V`) | **3.43 ms** | 3.72 ms | 3.54 ms | 4.45 ms |
-| Nokia 35 TIMETRA MIBs | **1.19 s** compile / **0.65 s** lint | 4.26 s (**3.6×**) | 1.78 s (**2.8×**) | 0.76 s (OID tree only) |
-| Cisco 286 Enterprise MIBs | **1.42 s** compile / **1.12 s** lint | 44.13 s (**31.1×**) | 2.62 s (**2.4×**) | 0.31 s (OID tree only) |
+| Feature | `tsmi` Rust (`0.1.0`) | C Industry Standard (`libsmi 0.4.8` / `Net-SNMP 5.9.3`) | Speedup (`tsmi`) |
+| --- | ---: | ---: | ---: |
+| **CLI Startup** (`--version` / `-V`) | **3.43 ms** (6.2 MB) | `smilint` 3.54 ms · `smidump` 3.72 ms · `snmptranslate` 4.45 ms | **1.03×–1.30×** |
+| **Structured Compile** (JSON IR vs XML IR) | **6.56 s** (179.2 MB) | `smidump -f xml` **78.90 s** (48.1 MB) | **12.0× faster** |
+| **Compile vs Flat Dump** (JSON IR vs `identifiers`) | **6.56 s** (179.2 MB) | `smidump -f identifiers` **10.63 s** (40.5 MB) | **1.62× faster** |
+| **Semantic Linting** (`tsmi lint` vs `smilint -l 3`) | **4.67 s** (140.2 MB) | `smilint -l 3` **7.23 s** (40.3 MB) | **1.55× faster** |
+| **Syntax Check vs OID Tree** (`check` vs `snmptranslate`) | **0.91 s** (18.1 MB) | `snmptranslate -Tp` **2.00 s** (25.5 MB) | **2.20× faster** (-29% RSS) |
 
 ### Group 3 — CLI & API vs Python `trishul-smi` (`0.6.1`) + PyO3 (`trishul-smi-rs`)
 
