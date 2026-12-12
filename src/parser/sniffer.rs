@@ -213,7 +213,7 @@ pub fn detect_dialect(source: &str) -> MibLanguage {
             TokenKind::Ident
                 if matches!(
                     tok.raw,
-                    b"RFC1155-SMI" | b"RFC1213-MIB" | b"RFC-1212" | b"RFC-1215"
+                    b"RFC1155-SMI" | b"RFC1213-MIB" | b"RFC-1213" | b"RFC-1212" | b"RFC-1215"
                 ) =>
             {
                 saw_smiv1 = true;

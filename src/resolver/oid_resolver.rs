@@ -374,4 +374,34 @@ mod tests {
         assert!(mod_ref.objects["nodeB"].oid.is_none());
         assert!(mod_ref.warnings.iter().any(|w| w.contains("cycle")));
     }
+
+    #[test]
+    fn resolves_mib2_imported_from_rfc_1213_base_alias() {
+        let mut m = MibModule {
+            name: "DNS-SERVER-MIB".to_owned(),
+            ..Default::default()
+        };
+        m.imports
+            .insert("RFC-1213".to_owned(), vec!["mib-2".to_owned()]);
+        m.objects.insert(
+            "dns".to_owned(),
+            MibObject {
+                name: "dns".to_owned(),
+                object_type: "OBJECT-IDENTITY".to_owned(),
+                oid_parent: Some("mib-2".to_owned()),
+                oid_subids: vec![32],
+                ..Default::default()
+            },
+        );
+
+        let mut ctx = ClosureContext {
+            modules: BTreeMap::from([("DNS-SERVER-MIB".to_owned(), m)]),
+            aliases: BTreeMap::new(),
+        };
+        resolve_oids(&mut ctx);
+
+        let dns = &ctx.modules["DNS-SERVER-MIB"].objects["dns"];
+        assert_eq!(dns.oid.as_deref(), Some("1.3.6.1.2.1.32"));
+        assert_eq!(dns.oid_path, vec![1, 3, 6, 1, 2, 1, 32]);
+    }
 }

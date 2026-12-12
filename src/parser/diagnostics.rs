@@ -160,6 +160,14 @@ pub fn hint_permissive_empty_radix(literal: &str) -> String {
     )
 }
 
+/// Hint for a C-style hexadecimal literal (`0x...`) rejected in strict mode.
+#[must_use]
+pub fn hint_permissive_c_hex(literal: &str) -> String {
+    format!(
+        "C-style hexadecimal literal ({literal}) is invalid in strict mode (use decimal or ASN.1 '...'H syntax). Use --permissive to allow it."
+    )
+}
+
 /// Hint for an identifier ending with a trailing `-` rejected in strict mode.
 #[must_use]
 pub fn hint_trailing_hyphen(ident: &str) -> String {

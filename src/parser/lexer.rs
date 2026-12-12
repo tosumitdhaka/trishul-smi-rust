@@ -450,6 +450,8 @@ pub enum TokenKind {
     Keyword(Keyword),
     /// Signed or unsigned integer literal (e.g., `0`, `42`, `-1`).
     Number,
+    /// C-style hexadecimal literal (e.g., `0xffffffff`, non-RFC; accepted only in permissive mode).
+    CHexLiteral,
     /// Double-quoted string literal (`"..."`).
     StringLiteral,
     /// Hexadecimal string literal (`'0A1B'H` or `'0A1B'h`).
@@ -542,6 +544,25 @@ impl<'a> Token<'a> {
         }
         std::str::from_utf8(self.raw).ok()?.parse::<i64>().ok()
     }
+
+    /// For [`TokenKind::Number`], parses the integer value as `u64`.
+    #[must_use]
+    pub fn parse_u64(&self) -> Option<u64> {
+        if self.kind != TokenKind::Number {
+            return None;
+        }
+        std::str::from_utf8(self.raw).ok()?.parse::<u64>().ok()
+    }
+
+    /// For [`TokenKind::CHexLiteral`], parses the hexadecimal integer value as `u64`.
+    #[must_use]
+    pub fn parse_c_hex_u64(&self) -> Option<u64> {
+        if self.kind != TokenKind::CHexLiteral || self.raw.len() < 3 {
+            return None;
+        }
+        let digits = std::str::from_utf8(self.raw.get(2..)?).ok()?;
+        u64::from_str_radix(digits, 16).ok()
+    }
 }
 
 /// Fast `&[u8]` lexer for `SMIv1`/`SMIv2` MIB sources.
@@ -613,7 +634,7 @@ impl<'a> Lexer<'a> {
                 Self::single_punct(b)
             }
             b'-' => self.scan_negative_or_error(start, line_usize, col_usize)?,
-            _ if is_digit(b) => self.scan_digits(),
+            _ if is_digit(b) => self.scan_digits(start),
             _ if is_alpha(b) => self.scan_ident_or_keyword(start),
             _ => {
                 let bad = decode_bytes_lossy(&self.src[start..=start]).into_owned();
@@ -675,7 +696,21 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn scan_digits(&mut self) -> TokenKind {
+    fn scan_digits(&mut self, start: usize) -> TokenKind {
+        if self.src[start] == b'0'
+            && matches!(self.src.get(start + 1).copied(), Some(b'x' | b'X'))
+            && self
+                .src
+                .get(start + 2)
+                .copied()
+                .is_some_and(|b| b.is_ascii_hexdigit())
+        {
+            self.pos += 2;
+            while self.pos < self.src.len() && self.src[self.pos].is_ascii_hexdigit() {
+                self.pos += 1;
+            }
+            return TokenKind::CHexLiteral;
+        }
         self.pos += 1;
         while self.pos < self.src.len() && is_digit(self.src[self.pos]) {
             self.pos += 1;

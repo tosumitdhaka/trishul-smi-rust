@@ -16,9 +16,9 @@ use crate::model::{
     Revision, Span, ValidationResult,
 };
 use crate::parser::diagnostics::{
-    ParseErrorBuilder, hint_missing_assign, hint_missing_end, hint_permissive_descriptor,
-    hint_permissive_empty_radix, hint_permissive_enum, hint_permissive_trailing_comma,
-    hint_recursion_depth, hint_trailing_hyphen,
+    ParseErrorBuilder, hint_missing_assign, hint_missing_end, hint_permissive_c_hex,
+    hint_permissive_descriptor, hint_permissive_empty_radix, hint_permissive_enum,
+    hint_permissive_trailing_comma, hint_recursion_depth, hint_trailing_hyphen,
 };
 use crate::parser::lexer::{Keyword, Lexer, LineIndex, Token, TokenKind, decode_bytes_lossy};
 use crate::parser::preprocessor::strip_macros;
@@ -1487,8 +1487,46 @@ impl<'a> Parser<'a> {
         if let Some(tok) = self.peek().copied() {
             match tok.kind {
                 TokenKind::Number => {
-                    let (_, v) = self.expect_i64()?;
-                    return Ok(json!(v));
+                    self.advance();
+                    if let Some(v) = tok.parse_i64() {
+                        return Ok(json!(v));
+                    }
+                    if let Some(v) = tok.parse_u64() {
+                        return Ok(serde_json::Value::from(v));
+                    }
+                    return Err(self.error_at_token(&tok, &["64-bit integer"], None));
+                }
+                TokenKind::CHexLiteral => {
+                    let raw_text = tok.as_str_lossy().into_owned();
+                    match self.mode {
+                        CompileMode::Strict => {
+                            return Err(self.error_at_token(
+                                &tok,
+                                &["integer", "MIN", "MAX"],
+                                Some(hint_permissive_c_hex(&raw_text)),
+                            ));
+                        }
+                        CompileMode::Permissive => {
+                            self.advance();
+                            let Some(val_u64) = tok.parse_c_hex_u64() else {
+                                return Err(self.error_at_token(
+                                    &tok,
+                                    &["64-bit hexadecimal integer"],
+                                    None,
+                                ));
+                            };
+                            self.record_warning(
+                                &tok,
+                                format!(
+                                    "C-style hexadecimal literal '{raw_text}' used as range bound"
+                                ),
+                            );
+                            if let Ok(val_i64) = i64::try_from(val_u64) {
+                                return Ok(json!(val_i64));
+                            }
+                            return Ok(serde_json::Value::from(val_u64));
+                        }
+                    }
                 }
                 TokenKind::HexString | TokenKind::BinString => {
                     self.advance();
@@ -1700,5 +1738,78 @@ END
         assert!(module.objects.contains_key("minimalMIB"));
         assert!(module.objects.contains_key("minimalScalar"));
         assert_eq!(module.parser_warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn parses_counter64_u64_range_bound_in_strict_mode() {
+        let src = "
+TEST-C64-MIB DEFINITIONS ::= BEGIN
+Counter64 ::=
+    [APPLICATION 6]
+        IMPLICIT INTEGER (0..18446744073709551615)
+END
+";
+        let module = parse_mib(src, CompileMode::Strict).expect("u64 range bound should parse");
+        let c64 = module.types.get("Counter64").expect("Counter64 type");
+        assert_eq!(c64.constraints.len(), 1);
+        assert_eq!(c64.constraints[0].kind, "range");
+        assert_eq!(
+            c64.constraints[0].data,
+            serde_json::json!([[0, 18_446_744_073_709_551_615_u64]])
+        );
+        assert_eq!(module.parser_warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn c_style_hex_literal_rejected_in_strict_and_accepted_in_permissive() {
+        let src = r#"
+TEST-HEX-MIB DEFINITIONS ::= BEGIN
+IMPORTS
+    OBJECT-TYPE, Unsigned32, enterprises
+        FROM SNMPv2-SMI;
+
+testObj OBJECT-TYPE
+    SYNTAX Unsigned32 (0 .. 0xffffffff)
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "C-style hex upper bound"
+    ::= { enterprises 1 }
+
+testU64Hex OBJECT-TYPE
+    SYNTAX Counter64 (0 .. 0xffffffffffffffff)
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "C-style 64-bit hex upper bound"
+    ::= { enterprises 2 }
+END
+"#;
+        assert!(
+            parse_mib(src, CompileMode::Strict).is_err(),
+            "strict mode must reject C-style 0x hex literals"
+        );
+
+        let module =
+            parse_mib(src, CompileMode::Permissive).expect("permissive mode should accept 0x hex");
+        let obj = module.objects.get("testObj").expect("testObj");
+        assert_eq!(obj.constraints.len(), 1);
+        assert_eq!(obj.constraints[0].kind, "range");
+        assert_eq!(
+            obj.constraints[0].data,
+            serde_json::json!([[0, 4_294_967_295_u64]])
+        );
+
+        let obj64 = module.objects.get("testU64Hex").expect("testU64Hex");
+        assert_eq!(obj64.constraints.len(), 1);
+        assert_eq!(
+            obj64.constraints[0].data,
+            serde_json::json!([[0, 18_446_744_073_709_551_615_u64]])
+        );
+
+        assert_eq!(module.parser_warnings.len(), 2);
+        assert!(
+            module.parser_warnings[0].contains("0xffffffff"),
+            "warning should mention 0xffffffff: {:?}",
+            module.parser_warnings
+        );
     }
 }
