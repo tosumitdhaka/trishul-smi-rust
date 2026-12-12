@@ -33,15 +33,15 @@ Legacy MIB toolchains force a trade-off between decades-old C parsers (`libsmi`)
 
 Constrained-resource, apples-to-apples benchmarks (**1 vCPU core** via `taskset -c 0`, **512 MiB** memory cap via `prlimit`, 100% offline) across the full **1,768-MIB** real-world LibreNMS corpus (`20` vendor directories) on `Intel Xeon 6985P-C` (`rustc 1.100.1`, `Python 3.11.2`):
 
-| Comparison | Coverage / Quality | Wall-Clock Time | Max Peak RSS | Result (`trishul-smi-rust`) |
+| Comparison | Coverage / Quality | Wall-Clock Time | Max Peak RSS | Result (`trishul-smi-rust 0.1.1`) |
 | --- | --- | ---: | ---: | --- |
-| **Rust API** vs `mib-rs 0.10.0` (resolve-only) | **99.9%** (1,766) vs 100% (1,768) | **3.11 s** vs 16.32 s | **124.6 MB** vs 281.1 MB | **5.25× faster, -56% RSS** |
-| **CLI Compile** vs `libsmi` `smidump -f xml` | **99.9%** (1,766) vs 96.3% (1,703) | **5.81 s** vs 71.23 s | 179.2 MB vs 45.3 MB | **12.3× faster, +63 MIBs** |
-| **CLI Lint** vs `libsmi` `smilint -l 3` | 12 rules + SARIF + `--fix` | **4.08 s** vs 7.13 s | 139.8 MB vs 40.3 MB | **1.75× faster** |
-| **PyO3 `trishul-smi-rust`** vs Python `trishul-smi 0.6.1` | **99.9%** (1,766) vs 98.8% (1,747) | **6.03 s** vs 43.61 s | **182.8 MB** vs 263.0 MB | **7.23× faster, -30% RSS, +19 MIBs** |
-| **Native Rust API** vs Python `trishul-smi 0.6.1` | 100% JSON IR v1.1 parity (Core 10) | **5.97 s** vs 43.61 s | **178.6 MB** vs 263.0 MB | **7.31× faster, -32% RSS** |
+| **Rust API** vs `mib-rs 0.10.0` (resolve-only) | **100.0%** (1,768) · **100%** OIDs | **1.94 s** vs 15.97 s | **104.9 MB** vs 281.1 MB | **8.25× faster, -63% RSS** |
+| **CLI Compile** vs `libsmi` `smidump -f xml` | **100.0%** (1,768) vs 96.3% (1,703) | **4.16 s** vs 89.06 s | 105.6 MB vs 48.0 MB | **21.4× faster, +65 MIBs** |
+| **CLI Lint** vs `libsmi` `smilint -l 3` | 12 rules + SARIF + `--fix` | **2.76 s** vs 7.57 s | 106.3 MB vs 40.3 MB | **2.74× faster** |
+| **PyO3 `trishul-smi-rust`** vs Python `trishul-smi 0.6.1` | **100.0%** (1,768) vs 98.8% (1,747) | **4.03 s** vs 42.44 s | **109.1 MB** vs 258.8 MB | **10.5× faster, -58% RSS, +21 MIBs** |
+| **Native Rust API** vs Python `trishul-smi 0.6.1` | 100% JSON IR v1.1 parity (Core 10) | **4.11 s** vs 42.44 s | **105.0 MB** vs 258.8 MB | **10.3× faster, -59% RSS** |
 
-> Full 20-vendor breakdowns, micro-benchmarks, cold CLI timings (**19.7×–125× faster** than Python `tsmi`), and memory trade-off notes live in [**docs/benchmarks.md**](docs/benchmarks.md).
+> Full 20-vendor breakdowns, micro-benchmarks, cold CLI timings (**28×–97× faster** than Python `tsmi`), and the deferred `v0.2.0` optimization roadmap live in [**docs/benchmarks.md**](docs/benchmarks.md).
 
 ---
 
