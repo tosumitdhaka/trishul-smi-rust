@@ -1,10 +1,10 @@
 # Benchmarks & Performance Reference
 
-Constrained-resource, apples-to-apples benchmarks organized into **3 distinct comparison groups**:
+Focused, constrained-resource, apples-to-apples benchmarks organized into **3 distinct 1-vs-1 comparison groups**, measuring **both performance (speed & Peak RSS) and quality/coverage**:
 
-1. **Group 1 — Rust API vs Rust Alternatives:** `trishul-smi-rust` (`0.1.0`) vs [`mib-rs`](https://crates.io/crates/mib-rs) (`0.10.0`) vs [`snmp-mib`](https://crates.io/crates/snmp-mib) (`0.1.0`)
-2. **Group 2 — Native CLI vs Industry's Fastest C SNMP/SMI Alternatives:** `tsmi` (Rust `0.1.0`) vs `libsmi 0.4.8` (`smidump`, `smilint`) vs `Net-SNMP 5.9.3` (`snmptranslate`)
-3. **Group 3 — CLI & API vs Python `trishul-smi` (`0.6.1`) + PyO3 (`trishul-smi-rs` `0.1.0`)**
+1. **Group 1 — Rust API:** `trishul-smi-rust` (`0.1.0`) vs [`mib-rs`](https://crates.io/crates/mib-rs) (`0.10.0`)
+2. **Group 2 — Native CLI:** `tsmi` (Rust `0.1.0`) vs `libsmi 0.4.8` (`smidump` + `smilint`)
+3. **Group 3 — Python & PyO3:** Native Rust (`0.1.0`) vs PyO3 `trishul-smi-rust` (`0.1.0`) vs Pure-Python `trishul-smi` (`0.6.1`)
 
 ## Constrained Resource Envelope & Fairness Contract
 
@@ -14,133 +14,163 @@ Every measurement executes under identical, reproducible resource limits with ze
 | --- | --- |
 | **CPU Constraint** | `taskset -c 0` (pinned to **1 vCPU core**) + `RAYON_NUM_THREADS=1` |
 | **Memory Constraint** | `prlimit --as=536870912` (**512 MiB** virtual address space cap) |
-| **Peak RSS Metric** | Exact per-subprocess `ru_maxrss` via `os.wait4` (MiB) |
-| **Process Isolation** | Fresh subprocess per run, isolated Python venv, `PYTHONPATH` unset, **100% offline** |
-| **Statistics** | 1 warmup + **5-run median** on CLI, Core 10, and 4 synthetic corpora; single cold batch per vendor directory on the 1,768-MIB LibreNMS corpus |
+| **Peak RSS Metric** | Exact per-subprocess `ru_maxrss` via `wait4` (MiB, verified uncontaminated via C `wait4` probe) |
+| **Process Isolation** | Fresh subprocess per run, isolated Python 3.11 venv, `PYTHONPATH` unset, **100% offline** |
+| **Statistics** | 1 warmup + **5-run median** on CLI startup, Core 10, and 4 synthetic corpora; single cold batch per vendor directory on the 1,768-MIB LibreNMS corpus |
 | **Host Hardware** | `Intel(R) Xeon(R) 6985P-C` (`x86_64`), Linux `6.12.105+`, `rustc 1.100.1` (`--release`), `Python 3.11.2` |
-| **Real-World Corpus** | Shallow sparse checkout of [`librenms/librenms`](https://github.com/librenms/librenms) at commit `511b1b6` (**1,768 real-world MIBs** across 20 directories) |
+| **Real-World Corpus** | Shallow sparse checkout of [`librenms/librenms`](https://github.com/librenms/librenms) (**1,768 real-world MIBs** across 20 vendor directories) |
 
 ---
 
-## Group 1: Rust API vs Rust Alternatives
+## Group 1: Rust API — `trishul-smi-rust` (`0.1.0`) vs `mib-rs` (`0.10.0`)
 
-Pure in-memory parsing and resolution (no JSON disk writes) comparing `trishul-smi-rust` (`0.1.0`), `mib-rs` (`0.10.0`, `DiagnosticConfig::silent()` + `ResolverStrictness::Permissive`, `parallelism(1)`), and `snmp-mib` (`0.1.0`, minimalist `pest` OID↔name loader). Note that `mib-rs` (`source::dir`) indexes all files in search directories up front, while `trishul-smi-rust` (`FileReader`) resolves requested modules directly by filename.
+Pure in-memory parsing and OID resolution (no JSON disk writes) comparing `trishul-smi-rust` (`0.1.0`, `permissive=true`, `jobs=1`) against `mib-rs` (`0.10.0`, `DiagnosticConfig::silent()`, `ResolverStrictness::Permissive`, `parallelism(1)`).
 
-### 1.1 Real-World 1,768-MIB Enterprise Corpus (`librenms@511b1b6`, 20 Vendor Dirs)
+### 1.1 Whole-Corpus Speed, Memory & Quality Summary (`1,768` MIBs)
 
-| Vendor Corpus | MIBs | `trishul-smi-rust` (`0.1.0`, Permissive) | `mib-rs` (`0.10.0`, Permissive) | `snmp-mib` (`0.1.0`) |
+| Metric | `trishul-smi-rust` (`0.1.0`) | `mib-rs` (`0.10.0`) | Delta |
+| --- | ---: | ---: | ---: |
+| **Modules Resolved** | **1,766 / 1,768 (99.9%)** | **1,768 / 1,768 (100.0%)** | -2 MIBs (`standard`, `dlink`) |
+| **Total Wall-Clock Time** | **3.11 s** | 16.32 s | **5.25× faster** |
+| **Max Peak RSS** | **124.6 MB** | 281.1 MB | **-55.7% RSS** |
+| **Objects / Value Nodes** | 250,415 (99.93% OID-resolved) | 192,999 `OBJECT-TYPE`s (100.00% OID-resolved) | `trishul-smi` includes `OBJECT-IDENTIFIER` nodes in `objects` |
+| **Types / Notifications** | 22,792 types · 16,164 notifs | 7,970 types · 16,184 notifs | Full SMIv2 + JSON IR v1.1 + 78 lint rules + `--fix` |
+
+### 1.2 Per-Vendor Breakdown (`1,768` MIBs, 20 Vendor Dirs)
+
+| Vendor | MIBs | `trishul-smi-rust` (`0.1.0`) | `mib-rs` (`0.10.0`) | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| `standard` | 252 | 251 · **408.7 ms** (94.6 MB) | 252 · 1,070.7 ms (156.6 MB) | 0 |
-| `cisco` | 286 | 286 · **1,247.1 ms** (178.8 MB) | 286 · 1,518.7 ms (276.6 MB) | 0 |
-| `comware` | 271 | 271 · **621.3 ms** (93.1 MB) | 271 · 1,201.5 ms (145.0 MB) | 0 |
-| `huawei` | 243 | 243 · **1,103.3 ms** (178.4 MB) | 243 · 1,928.9 ms (281.5 MB) | 0 |
-| `enterasys` | 119 | 119 · **191.1 ms** (38.4 MB) | 119 · 685.7 ms (61.6 MB) | 0 |
-| `hp` | 99 | 99 · **378.8 ms** (81.4 MB) | 99 · 921.7 ms (128.3 MB) | 0 |
-| `ciena` | 85 | 85 · **202.2 ms** (44.7 MB) | 85 · 725.0 ms (73.2 MB) | 0 |
-| `dlink` | 82 | 81 · **95.5 ms** (22.0 MB) | 82 · 577.1 ms (34.9 MB) | 0 |
-| `dell` | 62 | 62 · **179.2 ms** (38.8 MB) | 62 · 745.4 ms (59.4 MB) | 0 |
-| `extreme` | 51 | 51 · **67.8 ms** (17.8 MB) | 51 · 533.6 ms (28.4 MB) | 0 |
-| `brocade` | 46 | 46 · **86.6 ms** (22.8 MB) | 46 · 569.2 ms (34.7 MB) | 0 |
-| `fortinet` | 39 | 39 · **67.8 ms** (20.4 MB) | 39 · 542.8 ms (32.5 MB) | 39 |
-| `arubaos-cx` | 35 | 35 · **52.1 ms** (14.2 MB) | 35 · 522.5 ms (21.7 MB) | 0 |
-| `nokia` | 35 | 35 · **1,097.3 ms** (143.7 MB) | 35 · 1,868.3 ms (234.4 MB) | 0 |
-| `ericsson` | 30 | 30 · **34.9 ms** (10.2 MB) | 30 · 498.3 ms (16.4 MB) | 0 |
-| `juniper` | 13 | 13 · **9.6 ms** (7.0 MB) | 13 · 490.7 ms (10.2 MB) | 13 |
-| `arista` | 8 | 8 · **9.3 ms** (6.9 MB) | 8 · 465.1 ms (10.2 MB) | 8 |
-| `alcatel` | 4 | 4 · **2.1 ms** (6.9 MB) | 4 · 444.2 ms (10.2 MB) | 0 |
-| `ceraos` | 4 | 4 · **39.9 ms** (11.8 MB) | 4 · 509.0 ms (20.2 MB) | 0 |
-| `mimosa` | 4 | 4 · **5.4 ms** (7.0 MB) | 4 · 463.7 ms (10.1 MB) | 4 |
-| **TOTAL** | **1,768** | **1,766 (99.9%) · 5.90 s** (max 178.8 MB) | **1,768 (100%) · 16.28 s** (max 281.5 MB) | **64 (3.6%)** |
+| `standard` | 252 | 251/252 · **211.7 ms** (64.2 MB) | 252/252 · 1169.6 ms (156.5 MB) | **5.53×** |
+| `cisco` | 286 | 286/286 · **702.4 ms** (124.6 MB) | 286/286 · 1765.8 ms (276.4 MB) | **2.51×** |
+| `comware` | 271 | 271/271 · **371.9 ms** (65.5 MB) | 271/271 · 1087.2 ms (144.9 MB) | **2.92×** |
+| `huawei` | 243 | 243/243 · **615.9 ms** (123.4 MB) | 243/243 · 1921.9 ms (281.1 MB) | **3.12×** |
+| `enterasys` | 119 | 119/119 · **115.1 ms** (26.9 MB) | 119/119 · 684.1 ms (61.5 MB) | **5.94×** |
+| `hp` | 99 | 99/99 · **232.3 ms** (55.2 MB) | 99/99 · 1033.4 ms (128.1 MB) | **4.45×** |
+| `ciena` | 85 | 85/85 · **123.7 ms** (31.7 MB) | 85/85 · 731.4 ms (73.0 MB) | **5.91×** |
+| `dlink` | 82 | 81/82 · **60.7 ms** (17.5 MB) | 82/82 · 566.0 ms (34.6 MB) | **9.32×** |
+| `dell` | 62 | 62/62 · **99.9 ms** (26.6 MB) | 62/62 · 666.6 ms (59.1 MB) | **6.67×** |
+| `extreme` | 51 | 51/51 · **42.5 ms** (17.5 MB) | 51/51 · 562.3 ms (28.1 MB) | **13.23×** |
+| `brocade` | 46 | 46/46 · **68.0 ms** (17.5 MB) | 46/46 · 583.3 ms (34.5 MB) | **8.58×** |
+| `fortinet` | 39 | 39/39 · **38.9 ms** (17.5 MB) | 39/39 · 551.1 ms (32.3 MB) | **14.16×** |
+| `arubaos-cx` | 35 | 35/35 · **30.6 ms** (17.5 MB) | 35/35 · 495.2 ms (21.4 MB) | **16.20×** |
+| `nokia` | 35 | 35/35 · **336.5 ms** (96.8 MB) | 35/35 · 1562.2 ms (233.6 MB) | **4.64×** |
+| `ericsson` | 30 | 30/30 · **21.6 ms** (17.5 MB) | 30/30 · 504.9 ms (17.5 MB) | **23.36×** |
+| `juniper` | 13 | 13/13 · **6.4 ms** (17.5 MB) | 13/13 · 498.0 ms (17.5 MB) | **78.26×** |
+| `arista` | 8 | 8/8 · **5.9 ms** (17.5 MB) | 8/8 · 456.6 ms (17.5 MB) | **77.83×** |
+| `alcatel` | 4 | 4/4 · **1.6 ms** (17.5 MB) | 4/4 · 469.1 ms (17.5 MB) | **296.36×** |
+| `ceraos` | 4 | 4/4 · **20.2 ms** (17.5 MB) | 4/4 · 530.6 ms (19.9 MB) | **26.24×** |
+| `mimosa` | 4 | 4/4 · **3.5 ms** (17.5 MB) | 4/4 · 480.4 ms (17.5 MB) | **137.31×** |
+| **TOTAL** | **1,768** | **1,766 (99.9%) · 3.11 s** (max 124.6 MB) | **1,768 (100%) · 16.32 s** (max 281.1 MB) | **5.25×** |
 
-- **vs. `mib-rs 0.10.0`:** **2.76× faster overall** (**5.90 s** vs **16.28 s**) with **36% lower Peak RSS** (178.8 MB vs 281.5 MB), and **1.22×–1.93× faster** on the largest individual vendor directories (`cisco`, `huawei`, `comware`, `nokia`).
-- **vs. `snmp-mib 0.1.0`:** Loaded 4 of 20 vendor directories (`64/1,768`); failed on 16 directories due to `MACRO` / SMIv1/v2 grammar gaps (`RFC-1212`, `SNMPv2-CONF`).
+### 1.3 Core 10 Real-World & 4 Synthetic Corpora (5-Run Median, In-Process)
 
-### 1.2 Core 10 Real-World MIBs & 4 Synthetic Corpora (5-Run Median, In-Process)
+Synthetic corpora pass only the synthetic directory (no LibreNMS directory indexing overhead for either crate).
 
-| Corpus | `trishul-smi-rust` (resolve-only) | `mib-rs 0.10.0` | `snmp-mib 0.1.0` | vs `mib-rs` | vs `snmp-mib` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Real-World Core 10 (`IF-MIB`, `IP-MIB`, `BGP4-MIB`, …) | **14.89 ms** (6.8 MB) | 499.86 ms (15.2 MB) | *Parse error* (`RFC-1212`) | **33.6×** (-55% RSS) | — |
-| `small_1x25` (1 MIB / 25 obj) | **0.61 ms** (7.1 MB) | 1.34 ms (7.1 MB) | 0.63 ms (7.1 MB) | **2.2×** | **1.03×** |
-| `medium_10x250` (10 MIBs / 250 obj) | **1.51 ms** (7.1 MB) | 3.59 ms (7.1 MB) | 1.71 ms (7.1 MB) | **2.4×** | **1.13×** |
-| `large_50x2500` (50 MIBs / 2,500 obj) | **9.81 ms** (7.7 MB) | 27.03 ms (13.7 MB) | 11.39 ms (7.1 MB) | **2.8×** (-44% RSS) | **1.16×** |
-| `heavy_single_1x500` (1 MIB / 500 obj) | **2.40 ms** (7.1 MB) | 5.67 ms (7.1 MB) | 2.93 ms (7.1 MB) | **2.4×** | **1.22×** |
+| Corpus | `trishul-smi-rust` (`0.1.0`) | `mib-rs` (`0.10.0`) | Speedup |
+| --- | ---: | ---: | ---: |
+| Real-World Core 10 (`IF-MIB`, `IP-MIB`, `BGP4-MIB`, …) | **8.01 ms** | 499.10 ms | **62.3×** |
+| `small_1x25` (1 MIB / 25 obj) | **0.22 ms** | 1.09 ms | **4.95×** |
+| `medium_10x250` (10 MIBs / 250 obj) | **1.25 ms** | 3.21 ms | **2.57×** |
+| `large_50x2500` (50 MIBs / 2,500 obj) | **8.76 ms** | 21.59 ms | **2.46×** |
+| `heavy_single_1x500` (1 MIB / 500 obj) | **1.87 ms** | 4.46 ms | **2.39×** |
 
 ---
 
-## Group 2: Native CLI vs Industry's Fastest C SNMP/SMI Alternatives
+## Group 2: Native CLI — `tsmi` Rust (`0.1.0`) vs `libsmi 0.4.8` (`smidump` + `smilint`)
 
-Feature-wise, apples-to-apples subprocess benchmarks on **1 vCPU / 512 MiB** comparing **`tsmi` (Rust `0.1.0`)** against **`libsmi 0.4.8`** (`smidump`, `smilint` — C) and **`Net-SNMP 5.9.3`** (`snmptranslate` — C) across the **entire 1,768-MIB real-world LibreNMS corpus** (`librenms@511b1b6`, 20 vendor directories).
+Feature-wise subprocess benchmarks on **1 vCPU / 512 MiB** across the entire **1,768-MIB** LibreNMS corpus comparing `tsmi` (Rust `0.1.0`) against the industry-standard C SMI compiler/linter suite **`libsmi 0.4.8`**.
 
-### 2.1 Whole-Corpus Feature Summary (`1,768` Real-World MIBs, 20 Vendor Dirs)
+### 2.1 Whole-Corpus Feature Summary (`1,768` MIBs)
 
-| Feature | `tsmi` Rust (`0.1.0`) | C Industry Standard | Speedup (`tsmi`) | Notes |
+| Feature | `tsmi` Rust (`0.1.0`) | `libsmi 0.4.8` (C) | Speedup | Coverage / Quality |
 | --- | ---: | ---: | ---: | --- |
-| **CLI Startup** (`--version` / `-V`, 5-run med.) | **3.43 ms** (6.2 MB) | `smilint` 3.54 ms · `smidump` 3.72 ms · `snmptranslate` 4.45 ms | **1.03×–1.30×** | Identical 6.2 MB RSS |
-| **Structured Compile** (`compile` JSON IR vs `smidump -f xml`) | **6.56 s** (max 179.2 MB) | `smidump -f xml` **78.90 s** (max 48.1 MB) | **12.0× faster** | Full structured IR across all 1,768 MIBs |
-| **Compile vs Flat Dump** (`compile` JSON IR vs `smidump -f identifiers`) | **6.56 s** (max 179.2 MB) | `smidump -f identifiers` **10.63 s** (max 40.5 MB) | **1.62× faster** | `tsmi` writes full JSON IR files to disk |
-| **Semantic Linting** (`tsmi lint` vs `smilint -l 3`) | **4.67 s** (max 140.2 MB) | `smilint -l 3` **7.23 s** (max 40.3 MB) | **1.55× faster** | Direct CLI linter-to-linter comparison |
-| **Parse / Structural Check** (`tsmi check` vs `snmptranslate -Tp`) | **0.91 s** (max 18.1 MB) | `snmptranslate -Tp` **2.00 s** (max 25.5 MB) | **2.20× faster** (-29% RSS) | `tsmi check` validates syntax/AST per file; `snmptranslate` builds OID tree |
+| **CLI Startup** (`--version` / `-V`, 5-run med.) | **1.36 ms** (0.9 MB) | `smilint` 1.58 ms · `smidump` 1.69 ms | **1.16×–1.24×** | Sub-millisecond cold RSS |
+| **Structured Compile** (`compile` JSON IR vs `smidump -f xml`) | **5.81 s** (max 179.2 MB) | `smidump -f xml` **71.23 s** (max 45.3 MB) | **12.3× faster** | **1,766 (99.9%)** vs **1,703 (96.3%)** (**+63 MIBs**) |
+| **Compile vs Flat Dump** (`compile` JSON IR vs `smidump -f identifiers`) | **5.81 s** (max 179.2 MB) | `smidump -f identifiers` **8.86 s** (max 40.5 MB) | **1.53× faster** | **1,766 (99.9%)** vs **1,723 (97.5%)** (**+43 MIBs**) |
+| **Semantic Linting** (`tsmi lint --profile core` vs `smilint -l 3`) | **4.08 s** (max 139.8 MB) | `smilint -l 3` **7.13 s** (max 40.3 MB) | **1.75× faster** | 78 rules, SARIF/JSON output, `--fix` auto-fixes |
 
-> **Memory Trade-Off:** C `libsmi` (`40–48 MB` max RSS) and `Net-SNMP` (`25.5 MB` max RSS) retain smaller in-memory ASTs on giant 250+ MIB enterprise bundles (`cisco`, `huawei`), whereas `tsmi` keeps the full resolved SMIv2 closure in memory for fast multi-pass OID resolution, linting, and JSON IR emission (`140–179 MB` max RSS, comfortably inside the 512 MiB cap). For single-pass syntax validation (`tsmi check`), Rust uses **18.1 MB** max RSS — 29% less than `snmptranslate`.
+> **Memory & Coverage Trade-Off:** C `libsmi` uses leaner ASTs (`40–45 MB` max RSS on giant 250+ MIB enterprise batches), whereas `tsmi` keeps the full resolved SMIv2 closure in memory (`140–179 MB` max RSS, comfortably inside the 512 MiB cap). On real-world vendor coverage, `libsmi` failed on `39/39` `fortinet`, `25/30` `ericsson` (XML), and `1/243` `huawei`, while `tsmi` compiled **1,766 / 1,768 (99.9%)** to JSON IR v1.1.
 
-### 2.2 Per-Vendor Breakdown (`1,768` MIBs, Wall-Clock ms)
+### 2.2 Per-Vendor Breakdown (`1,768` MIBs, Wall-Clock ms & Modules Compiled)
 
-| Vendor | MIBs | `tsmi compile` | `smidump -f xml` | `smidump -f id` | `tsmi lint` | `smilint -l 3` | `tsmi check` | `snmptranslate -Tp` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `standard` | 252 | 522.1 | 4463.1 | 1153.7 | 388.5 | 664.5 | 94.1 | 147.5 |
-| `alcatel` | 4 | 7.7 | 5.9 | 5.0 | 6.3 | 4.9 | 3.9 | 9.5 |
-| `arista` | 8 | 16.5 | 9.9 | 8.4 | 12.2 | 8.2 | 4.3 | 10.9 |
-| `arubaos-cx` | 35 | 72.1 | 32.1 | 24.9 | 49.8 | 25.2 | 8.5 | 19.8 |
-| `brocade` | 46 | 102.7 | 204.0 | 67.8 | 91.8 | 70.8 | 19.8 | 32.5 |
-| `ceraos` | 4 | 52.3 | 50.2 | 38.9 | 37.7 | 53.1 | 12.8 | 18.1 |
-| `ciena` | 85 | 302.8 | 740.9 | 218.8 | 193.4 | 171.0 | 39.2 | 58.4 |
-| `cisco` | 286 | 1392.7 | 44903.1 | 2603.1 | 905.6 | 2433.8 | 155.3 | 306.7 |
-| `comware` | 271 | 670.7 | 8888.0 | 412.0 | 513.9 | 310.1 | 63.0 | 103.0 |
-| `dell` | 62 | 191.2 | 237.4 | 115.7 | 151.4 | 121.3 | 37.3 | 48.5 |
-| `dlink` | 82 | 113.6 | 74.8 | 41.7 | 90.5 | 40.1 | 15.3 | 28.5 |
-| `enterasys` | 119 | 202.4 | 411.1 | 95.9 | 163.9 | 79.8 | 32.0 | 39.9 |
-| `ericsson` | 30 | 47.3 | 24.8 | 22.8 | 35.0 | 23.0 | 11.2 | 17.6 |
-| `extreme` | 51 | 85.9 | 127.9 | 36.2 | 65.4 | 39.5 | 12.7 | 22.5 |
-| `fortinet` | 39 | 85.4 | 54.6 | 52.5 | 64.2 | 69.2 | 19.0 | 31.4 |
-| `hp` | 99 | 488.9 | 1625.5 | 299.1 | 358.1 | 336.9 | 67.5 | 77.2 |
-| `huawei` | 243 | 1162.5 | 13981.7 | 3620.0 | 858.2 | 1054.5 | 153.8 | 234.7 |
-| `juniper` | 13 | 17.8 | 12.4 | 9.1 | 13.5 | 8.6 | 6.2 | 11.1 |
-| `mimosa` | 4 | 10.2 | 7.7 | 6.8 | 8.9 | 6.6 | 4.3 | 9.7 |
-| `nokia` | 35 | 1018.6 | 3043.6 | 1793.8 | 659.2 | 1710.4 | 146.5 | 768.1 |
-| **TOTAL** | **1768** | **6.56 s** | **78.90 s** | **10.63 s** | **4.67 s** | **7.23 s** | **0.91 s** | **2.00 s** |
+| Vendor | MIBs | `tsmi compile` | `smidump -f xml` | `smidump -f id` | `tsmi lint` | `smilint -l 3` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `standard` | 252 | 251/252 · **459.3** | 252/252 · 2768.6 | 249/252 · 805.2 | **284.1** | 592.1 |
+| `cisco` | 286 | 286/286 · **1149.2** | 286/286 · 38571.2 | 286/286 · 2656.8 | **970.0** | 2386.0 |
+| `comware` | 271 | 271/271 · **612.9** | 271/271 · 8641.6 | 271/271 · 403.3 | **438.9** | 306.5 |
+| `huawei` | 243 | 243/243 · **1051.2** | 242/243 · 14775.6 | 241/243 · 2395.7 | **756.4** | 1015.9 |
+| `enterasys` | 119 | 119/119 · **184.0** | 119/119 · 314.1 | 119/119 · 86.3 | **140.7** | 78.1 |
+| `hp` | 99 | 99/99 · **397.7** | 99/99 · 1116.7 | 99/99 · 276.9 | **279.3** | 328.5 |
+| `ciena` | 85 | 85/85 · **208.0** | 85/85 · 486.7 | 85/85 · 183.1 | **153.0** | 158.5 |
+| `dlink` | 82 | 81/82 · **106.9** | 82/82 · 73.3 | 82/82 · 41.3 | **80.5** | 39.0 |
+| `dell` | 62 | 62/62 · **183.7** | 62/62 · 208.0 | 62/62 · 116.2 | **142.4** | 125.8 |
+| `extreme` | 51 | 51/51 · **81.0** | 51/51 · 129.9 | 51/51 · 35.9 | **57.9** | 39.0 |
+| `brocade` | 46 | 46/46 · **93.0** | 46/46 · 156.8 | 46/46 · 61.2 | **64.9** | 65.1 |
+| `fortinet` | 39 | 39/39 · **79.0** | 0/39 · 54.9 | 0/39 · 51.8 | **54.7** | 69.0 |
+| `arubaos-cx` | 35 | 35/35 · **59.4** | 35/35 · 29.5 | 35/35 · 22.6 | **38.7** | 23.2 |
+| `nokia` | 35 | 35/35 · **1023.7** | 35/35 · 3808.9 | 35/35 · 1645.7 | **538.4** | 1811.4 |
+| `ericsson` | 30 | 30/30 · **40.0** | 5/30 · 21.5 | 29/30 · 20.0 | **27.0** | 20.6 |
+| `juniper` | 13 | 13/13 · **12.2** | 13/13 · 9.8 | 13/13 · 6.6 | **8.9** | 6.3 |
+| `arista` | 8 | 8/8 · **12.1** | 8/8 · 7.5 | 8/8 · 6.4 | **8.4** | 6.3 |
+| `alcatel` | 4 | 4/4 · **4.4** | 4/4 · 3.3 | 4/4 · 3.1 | **3.5** | 2.9 |
+| `ceraos` | 4 | 4/4 · **41.8** | 4/4 · 46.6 | 4/4 · 36.4 | **27.9** | 50.1 |
+| `mimosa` | 4 | 4/4 · **7.7** | 4/4 · 5.4 | 4/4 · 4.7 | **5.4** | 4.5 |
+| **TOTAL** | **1,768** | **1,766 · 5.81 s** | **1,703 · 71.23 s** | **1,723 · 8.86 s** | **4.08 s** | **7.13 s** |
 
 ---
 
-## Group 3: CLI & API vs Python `trishul-smi` (`0.6.1`) + PyO3 (`trishul-smi-rs` `0.1.0`)
+## Group 3: Native Rust vs PyO3 `trishul-smi-rust` (`0.1.0`) vs Python `trishul-smi` (`0.6.1`)
 
-Direct apples-to-apples JSON IR Schema 1.1 comparison across native Rust (`trishul-smi-rust 0.1.0`), the new **PyO3 Python extension** (`crates/trishul-smi-py`, `import trishul_smi_rs`, GIL-released), and pure-Python `trishul-smi 0.6.1`.
+Direct apples-to-apples JSON IR Schema 1.1 comparison across native Rust (`trishul-smi-rust 0.1.0`), the **PyO3 Python extension** (`crates/trishul-smi-py`, `import trishul_smi_rust`, GIL-released), and pure-Python `trishul-smi 0.6.1`.
 
-### 3.1 API Comparison — Real-World 1,768-MIB Corpus & Core 10 (`texts=ON`, 1 vCPU / 512 MiB)
+### 3.1 Whole-Corpus & Core 10 API Comparison (`texts=ON`, 1 vCPU / 512 MiB)
 
-| Workload | Native Rust (`0.1.0`) | PyO3 `trishul_smi_rs` (`0.1.0`) | Pure-Python `trishul-smi` (`0.6.1`) | PyO3 vs Pure-Python | Rust vs Pure-Python |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **1,768 LibreNMS MIBs (20 dirs)** | **5.90 s** (178.8 MB, 1,766/1,768) | **6.23 s** (183.8 MB, 1,766/1,768) | 42.63 s (262.4 MB, 1,747/1,768) | **6.84×** (-30% RSS) | **7.23×** (-32% RSS) |
-| **Core 10 (`texts=ON`, 5-run)** | **32.76 ms** (9.3 MB) | **31.55 ms** (14.1 MB) | 379.42 ms (27.5 MB) | **12.0×** (-49% RSS) | **11.6×** (-66% RSS) |
-| **Core 10 (`texts=OFF`, 5-run)** | **28.71 ms** (9.2 MB) | **27.68 ms** (13.9 MB) | 385.29 ms (27.1 MB) | **13.9×** (-49% RSS) | **13.4×** (-66% RSS) |
-
-### 3.2 API Comparison — 4 Synthetic Corpora (5-Run Median, `texts=ON`)
-
-| Corpus | Native Rust (`0.1.0`) | PyO3 `trishul_smi_rs` (`0.1.0`) | Pure-Python `trishul-smi` (`0.6.1`) | PyO3 vs Pure-Python | Rust vs Pure-Python |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `small_1x25` | **1.07 ms** (7.1 MB) | **1.08 ms** (7.1 MB) | 60.26 ms (20.1 MB) | **55.8×** (-65% RSS) | **56.3×** (-65% RSS) |
-| `medium_10x250` | **3.57 ms** (7.1 MB) | **3.80 ms** (7.5 MB) | 91.06 ms (20.1 MB) | **24.0×** (-63% RSS) | **25.5×** (-65% RSS) |
-| `large_50x2500` | **23.45 ms** (10.3 MB) | **22.49 ms** (14.9 MB) | 331.99 ms (21.6 MB) | **14.8×** (-31% RSS) | **14.2×** (-52% RSS) |
-| `heavy_single_1x500` | **5.11 ms** (7.1 MB) | **4.78 ms** (8.6 MB) | 111.62 ms (21.2 MB) | **23.4×** (-59% RSS) | **21.8×** (-67% RSS) |
-
-### 3.3 CLI Comparison (`tsmi` Rust `0.1.0` vs `tsmi` Python `0.6.1`, 5-Run Median)
-
-| Workload | `tsmi` Rust (`0.1.0`) | `tsmi` Python (`0.6.1`) | Speedup | RSS Delta |
+| Workload | Native Rust (`0.1.0`) | PyO3 `trishul-smi-rust` (`0.1.0`) | Pure-Python `trishul-smi` (`0.6.1`) | PyO3 vs Pure-Python |
 | --- | ---: | ---: | ---: | ---: |
-| `tsmi --help` | **3.44 ms** (6.79 MB) | 75.43 ms (9.75 MB) | **21.9×** | **-30%** |
-| `tsmi --version` | **3.20 ms** (6.79 MB) | 21.90 ms (6.79 MB) | **6.8×** | 0% |
-| Cold `small_1x25` | **4.65 ms** (7.08 MB) | 295.09 ms (33.93 MB) | **63.5×** | **-79%** |
-| Cold `medium_10x250` | **6.72 ms** (7.08 MB) | 295.14 ms (33.94 MB) | **43.9×** | **-79%** |
-| Warm Disk Cache `medium_10x250` | **6.54 ms** (7.08 MB) | 233.97 ms (29.24 MB) | **35.8×** | **-76%** |
-| Cold `large_50x2500` | **29.91 ms** (10.60 MB) | 571.09 ms (35.10 MB) | **19.1×** | **-70%** |
-| Warm Disk Cache `large_50x2500` | **29.80 ms** (11.03 MB) | 279.74 ms (33.29 MB) | **9.4×** | **-67%** |
-| Cold `heavy_single_1x500` | **9.30 ms** (7.08 MB) | 317.31 ms (34.67 MB) | **34.1×** | **-80%** |
+| **1,768 LibreNMS MIBs (20 dirs)** | **5.97 s** (178.6 MB, **1,766/1,768**) | **6.03 s** (182.8 MB, **1,766/1,768**) | 43.61 s (263.0 MB, 1,747/1,768) | **7.23× faster, -30% RSS, +19 MIBs** |
+| **Core 10 (`texts=ON`, 5-run)** | **17.23 ms** | **16.77 ms** | 198.74 ms | **11.9×** |
+| **Core 10 (`texts=OFF`, 5-run)** | **15.53 ms** | **16.11 ms** | 194.76 ms | **12.1×** |
+
+- **Quality & Coverage:** Both Native Rust and PyO3 `trishul-smi-rust` compile **1,766 / 1,768 (99.9%)** vs Pure-Python `0.6.1`'s **1,747 / 1,768 (98.8%)** — **+19 more real-world MIBs** (`+10 cisco`, `+4 dlink`, `+3 huawei`, `+1 standard`, `+1 alcatel`).
+- **JSON IR Schema 1.1 Parity (Core 10):** **10/10 modules**, **10/10 schema match**, **1,097 / 1,097 objects**, and **1,097 / 1,097 resolved OIDs** (exact 100% parity).
+
+### 3.2 Per-Vendor Breakdown (`1,768` MIBs, Full JSON IR Compile)
+
+| Vendor | MIBs | Native Rust (`0.1.0`) | PyO3 `trishul-smi-rust` (`0.1.0`) | Pure-Python `trishul-smi` (`0.6.1`) | PyO3 Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `standard` | 252 | 251 · **439.9 ms** | 251 · **445.4 ms** | 250 · 4145.2 ms | **9.31×** |
+| `cisco` | 286 | 286 · **1191.3 ms** | 286 · **1321.1 ms** | 276 · 8051.9 ms | **6.09×** |
+| `comware` | 271 | 271 · **615.0 ms** | 271 · **611.3 ms** | 271 · 3237.0 ms | **5.30×** |
+| `huawei` | 243 | 243 · **1111.7 ms** | 243 · **1000.2 ms** | 240 · 9258.8 ms | **9.26×** |
+| `enterasys` | 119 | 119 · **189.3 ms** | 119 · **187.4 ms** | 119 · 1381.2 ms | **7.37×** |
+| `hp` | 99 | 99 · **392.1 ms** | 99 · **435.5 ms** | 99 · 3047.3 ms | **7.00×** |
+| `ciena` | 85 | 85 · **216.1 ms** | 85 · **235.8 ms** | 85 · 1643.3 ms | **6.97×** |
+| `dlink` | 82 | 81 · **143.4 ms** | 81 · **113.1 ms** | 77 · 1728.4 ms | **15.28×** |
+| `dell` | 62 | 62 · **178.0 ms** | 62 · **186.1 ms** | 62 · 1513.1 ms | **8.13×** |
+| `extreme` | 51 | 51 · **79.6 ms** | 51 · **77.8 ms** | 51 · 611.0 ms | **7.85×** |
+| `brocade` | 46 | 46 · **86.4 ms** | 46 · **91.9 ms** | 46 · 778.7 ms | **8.47×** |
+| `fortinet` | 39 | 39 · **79.7 ms** | 39 · **81.7 ms** | 39 · 718.1 ms | **8.79×** |
+| `arubaos-cx` | 35 | 35 · **55.4 ms** | 35 · **58.6 ms** | 35 · 468.7 ms | **8.00×** |
+| `nokia` | 35 | 35 · **1077.0 ms** | 35 · **1068.6 ms** | 35 · 5789.7 ms | **5.42×** |
+| `ericsson` | 30 | 30 · **39.7 ms** | 30 · **39.9 ms** | 30 · 364.8 ms | **9.14×** |
+| `juniper` | 13 | 13 · **11.7 ms** | 13 · **12.3 ms** | 13 · 133.6 ms | **10.86×** |
+| `arista` | 8 | 8 · **10.6 ms** | 8 · **10.7 ms** | 8 · 136.8 ms | **12.79×** |
+| `alcatel` | 4 | 4 · **2.7 ms** | 4 · **2.6 ms** | 3 · 117.3 ms | **45.12×** |
+| `ceraos` | 4 | 4 · **41.2 ms** | 4 · **41.9 ms** | 4 · 365.5 ms | **8.72×** |
+| `mimosa` | 4 | 4 · **6.5 ms** | 4 · **6.8 ms** | 4 · 115.5 ms | **16.99×** |
+| **TOTAL** | **1,768** | **1,766 · 5.97 s** (178.6 MB) | **1,766 · 6.03 s** (182.8 MB) | **1,747 · 43.61 s** (263.0 MB) | **7.23×** |
+
+### 3.3 Synthetic API & Cold CLI Comparison (5-Run Median)
+
+| Workload | Native Rust (`0.1.0`) | PyO3 `trishul-smi-rust` (`0.1.0`) | Pure-Python `trishul-smi` (`0.6.1`) | Speedup vs Pure-Python |
+| --- | ---: | ---: | ---: | ---: |
+| API `small_1x25` (`texts=ON`) | **0.39 ms** | **0.61 ms** | 31.24 ms | **51.2×** (PyO3) |
+| API `medium_10x250` (`texts=ON`) | **2.70 ms** | **3.06 ms** | 56.81 ms | **18.6×** (PyO3) |
+| API `large_50x2500` (`texts=ON`) | **22.71 ms** | **25.34 ms** | 282.24 ms | **11.1×** (PyO3) |
+| API `heavy_single_1x500` (`texts=ON`) | **3.97 ms** | **4.50 ms** | 75.49 ms | **16.8×** (PyO3) |
+| CLI `tsmi --version` | **1.76 ms** | — | 20.78 ms | **11.8×** (Rust CLI) |
+| CLI `tsmi --help` | **1.65 ms** | — | 73.59 ms | **44.6×** (Rust CLI) |
+| CLI Cold `small_1x25` | **2.47 ms** | — | 308.79 ms | **125.0×** (Rust CLI) |
+| CLI Cold `medium_10x250` | **4.91 ms** | — | 345.84 ms | **70.4×** (Rust CLI) |
+| CLI Cold `large_50x2500` | **28.32 ms** | — | 559.08 ms | **19.7×** (Rust CLI) |
+| CLI Cold `heavy_single_1x500` | **6.19 ms** | — | 327.09 ms | **52.8×** (Rust CLI) |

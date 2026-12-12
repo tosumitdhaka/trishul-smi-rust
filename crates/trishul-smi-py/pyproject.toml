@@ -3,7 +3,7 @@ requires = ["maturin>=1.7,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "trishul-smi-rs"
+name = "trishul-smi-rust"
 version = "0.1.0"
 description = "High-performance Python bindings for trishul-smi, the pure-Rust SMIv1/SMIv2 MIB compiler, validator, and linter"
 readme = "README.md"
@@ -24,5 +24,5 @@ classifiers = [
 ]
 
 [tool.maturin]
-module-name = "trishul_smi_rs"
+module-name = "trishul_smi_rust"
 features = ["pyo3/extension-module"]

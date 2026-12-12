@@ -294,9 +294,9 @@ fn lint_modules<'py>(
     Ok(dict)
 }
 
-/// Native Python module `trishul_smi_rs` powered by `trishul-smi`.
+/// Native Python module `trishul_smi_rust` powered by `trishul-smi`.
 #[pymodule]
-fn trishul_smi_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn trishul_smi_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(compile_modules, m)?)?;
     m.add_function(wrap_pyfunction!(resolve_modules, m)?)?;

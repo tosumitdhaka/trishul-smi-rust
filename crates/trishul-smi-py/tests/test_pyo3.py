@@ -1,32 +1,32 @@
-"""Comprehensive pytest suite for the trishul_smi_rs PyO3 extension module."""
+"""Comprehensive pytest suite for the trishul_smi_rust PyO3 extension module."""
 
 from pathlib import Path
 import json
 import pytest
 
-import trishul_smi_rs
+import trishul_smi_rust
 
 FIXTURES_DIR = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "mibs"
 
 
 def test_version():
-    ver = trishul_smi_rs.version()
+    ver = trishul_smi_rust.version()
     assert isinstance(ver, str)
     assert ver.startswith("trishul-smi/")
 
 
 def test_is_mib_file(tmp_path: Path):
-    assert trishul_smi_rs.is_mib_file(str(FIXTURES_DIR / "IF-MIB.mib")) is True
-    assert trishul_smi_rs.is_mib_file(str(FIXTURES_DIR / "SNMPv2-MIB.mib")) is True
-    assert trishul_smi_rs.is_mib_file(str(FIXTURES_DIR / "IPV6-TC.mib")) is True
-    assert trishul_smi_rs.is_mib_file(str(FIXTURES_DIR / "TEST-E2E-MIB.mib")) is True
+    assert trishul_smi_rust.is_mib_file(str(FIXTURES_DIR / "IF-MIB.mib")) is True
+    assert trishul_smi_rust.is_mib_file(str(FIXTURES_DIR / "SNMPv2-MIB.mib")) is True
+    assert trishul_smi_rust.is_mib_file(str(FIXTURES_DIR / "IPV6-TC.mib")) is True
+    assert trishul_smi_rust.is_mib_file(str(FIXTURES_DIR / "TEST-E2E-MIB.mib")) is True
 
     not_a_mib = tmp_path / "notes.txt"
     not_a_mib.write_text("just some plain text\n", encoding="utf-8")
-    assert trishul_smi_rs.is_mib_file(str(not_a_mib)) is False
+    assert trishul_smi_rust.is_mib_file(str(not_a_mib)) is False
 
     with pytest.raises(RuntimeError):
-        trishul_smi_rs.is_mib_file(str(tmp_path / "does-not-exist.mib"))
+        trishul_smi_rust.is_mib_file(str(tmp_path / "does-not-exist.mib"))
 
 
 @pytest.mark.parametrize(
@@ -40,7 +40,7 @@ def test_is_mib_file(tmp_path: Path):
 )
 def test_parse_mib_fixtures(filename: str, expected_name: str):
     source = (FIXTURES_DIR / filename).read_text(encoding="utf-8")
-    parsed = trishul_smi_rs.parse_mib(source)
+    parsed = trishul_smi_rust.parse_mib(source)
 
     assert parsed["name"] == expected_name
     assert parsed["language"] in ("SMIv1", "SMIv2")
@@ -56,24 +56,24 @@ def test_parse_mib_fixtures(filename: str, expected_name: str):
 
 def test_parse_mib_invalid_raises_value_error():
     with pytest.raises(ValueError):
-        trishul_smi_rs.parse_mib("NOT A VALID MIB")
+        trishul_smi_rust.parse_mib("NOT A VALID MIB")
 
 
 def test_validate_mib_valid_and_invalid():
     source = (FIXTURES_DIR / "TEST-E2E-MIB.mib").read_text(encoding="utf-8")
-    ok = trishul_smi_rs.validate_mib(source)
+    ok = trishul_smi_rust.validate_mib(source)
     assert ok["valid"] is True
     assert ok["module_name"] == "TEST-E2E-MIB"
     assert ok["errors"] == []
     assert isinstance(ok["warnings"], list)
 
-    bad = trishul_smi_rs.validate_mib("BROKEN-MIB DEFINITIONS ::= BEGIN INVALID !!!")
+    bad = trishul_smi_rust.validate_mib("BROKEN-MIB DEFINITIONS ::= BEGIN INVALID !!!")
     assert bad["valid"] is False
     assert len(bad["errors"]) == 1
 
 
 def test_resolve_modules():
-    resolved = trishul_smi_rs.resolve_modules(
+    resolved = trishul_smi_rust.resolve_modules(
         ["IF-MIB", "SNMPv2-MIB", "IPV6-TC", "TEST-E2E-MIB"],
         [str(FIXTURES_DIR)],
         jobs=2,
@@ -88,14 +88,14 @@ def test_resolve_modules():
 
 def test_resolve_modules_invalid_jobs_raises():
     with pytest.raises(ValueError):
-        trishul_smi_rs.resolve_modules(["IF-MIB"], [str(FIXTURES_DIR)], jobs=0)
+        trishul_smi_rust.resolve_modules(["IF-MIB"], [str(FIXTURES_DIR)], jobs=0)
 
 
 def test_compile_modules_full_and_sidecars(tmp_path: Path):
     out_dir = tmp_path / "out"
     cache_dir = tmp_path / "cache"
 
-    results = trishul_smi_rs.compile_modules(
+    results = trishul_smi_rust.compile_modules(
         ["IF-MIB", "SNMPv2-MIB", "IPV6-TC", "TEST-E2E-MIB"],
         [str(FIXTURES_DIR)],
         output_dir=str(out_dir),
@@ -124,7 +124,7 @@ def test_compile_modules_full_and_sidecars(tmp_path: Path):
     assert (out_dir / "oid_index.json").is_file()
 
     # Second run with the same cache_dir should serve modules from cache
-    cached_results = trishul_smi_rs.compile_modules(
+    cached_results = trishul_smi_rust.compile_modules(
         ["TEST-E2E-MIB"],
         [str(FIXTURES_DIR)],
         output_dir=str(out_dir),
@@ -137,7 +137,7 @@ def test_compile_modules_full_and_sidecars(tmp_path: Path):
 
 def test_compile_modules_dry_run_and_no_texts(tmp_path: Path):
     out_dir = tmp_path / "dry_out"
-    results = trishul_smi_rs.compile_modules(
+    results = trishul_smi_rust.compile_modules(
         ["IPV6-TC"],
         [str(FIXTURES_DIR)],
         output_dir=str(out_dir),
@@ -149,7 +149,7 @@ def test_compile_modules_dry_run_and_no_texts(tmp_path: Path):
 
 
 def test_lint_modules_core_and_strict():
-    core = trishul_smi_rs.lint_modules(
+    core = trishul_smi_rust.lint_modules(
         ["IF-MIB", "SNMPv2-MIB", "IPV6-TC", "TEST-E2E-MIB"],
         [str(FIXTURES_DIR)],
         profile="core",
@@ -159,7 +159,7 @@ def test_lint_modules_core_and_strict():
     assert isinstance(core["warning_count"], int)
     assert core["error_count"] + core["warning_count"] == len(core["diagnostics"])
 
-    strict = trishul_smi_rs.lint_modules(
+    strict = trishul_smi_rust.lint_modules(
         ["IF-MIB", "TEST-E2E-MIB"],
         [str(FIXTURES_DIR)],
         profile="strict",
@@ -181,7 +181,7 @@ def test_lint_modules_core_and_strict():
 
 def test_lint_modules_invalid_profile_raises():
     with pytest.raises(ValueError):
-        trishul_smi_rs.lint_modules(
+        trishul_smi_rust.lint_modules(
             ["IF-MIB"],
             [str(FIXTURES_DIR)],
             profile="nonexistent",

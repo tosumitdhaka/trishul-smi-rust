@@ -1,4 +1,4 @@
-# trishul-smi-rs (Python Bindings)
+# trishul-smi-rust (Python Bindings)
 
 High-performance PyO3 + Maturin Python extension module for [`trishul-smi`](../../), the pure-Rust SMIv1/SMIv2 MIB compiler, validator, and semantic linter emitting JSON IR Schema 1.1.
 
@@ -18,32 +18,32 @@ maturin develop --release
 ## Quick Usage
 
 ```python
-import trishul_smi_rs
+import trishul_smi_rust
 
-print(trishul_smi_rs.version())
+print(trishul_smi_rust.version())
 
 # 1. Fast header sniffing
-assert trishul_smi_rs.is_mib_file("tests/fixtures/mibs/IF-MIB.mib")
+assert trishul_smi_rust.is_mib_file("tests/fixtures/mibs/IF-MIB.mib")
 
 # 2. Parse or validate an in-memory MIB source string
 with open("tests/fixtures/mibs/IF-MIB.mib", "r", encoding="utf-8") as f:
     src = f.read()
 
-parsed = trishul_smi_rs.parse_mib(src)
+parsed = trishul_smi_rust.parse_mib(src)
 print(parsed["name"], parsed["language"], parsed["objects_count"])
 
-validation = trishul_smi_rs.validate_mib(src)
+validation = trishul_smi_rust.validate_mib(src)
 assert validation["valid"] is True
 
 # 3. Resolve full transitive IMPORTS closure & OIDs
-resolved = trishul_smi_rs.resolve_modules(
+resolved = trishul_smi_rust.resolve_modules(
     ["IF-MIB"],
     mib_dirs=["tests/fixtures/mibs"],
 )
 print(resolved["modules_count"], resolved["resolved_names"])
 
 # 4. Compile modules to JSON IR Schema 1.1 (+ manifest & OID index)
-results = trishul_smi_rs.compile_modules(
+results = trishul_smi_rust.compile_modules(
     ["IF-MIB", "SNMPv2-MIB"],
     mib_dirs=["tests/fixtures/mibs"],
     output_dir="./mibs-output",
@@ -55,7 +55,7 @@ for item in results:
     print(item["name"], item["status"], item["output_path"])
 
 # 5. Semantic linting ("core" or "strict" profile)
-report = trishul_smi_rs.lint_modules(
+report = trishul_smi_rust.lint_modules(
     ["IF-MIB"],
     mib_dirs=["tests/fixtures/mibs"],
     profile="strict",

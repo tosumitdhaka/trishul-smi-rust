@@ -1,14 +1,14 @@
 [workspace]
 
 [package]
-name = "trishul-smi-py"
+name = "trishul-smi-rust"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "PyO3 Python extension module for trishul-smi, the pure-Rust SMIv1/SMIv2 MIB compiler, validator, and linter"
 
 [lib]
-name = "trishul_smi_rs"
+name = "trishul_smi_rust"
 crate-type = ["cdylib"]
 
 [dependencies]

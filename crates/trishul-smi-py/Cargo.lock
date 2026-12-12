@@ -405,7 +405,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "trishul-smi-py"
+name = "trishul-smi-rust"
 version = "0.1.0"
 dependencies = [
  "pyo3",
