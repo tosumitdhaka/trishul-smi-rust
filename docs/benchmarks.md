@@ -34,7 +34,7 @@ Pure in-memory parsing and OID resolution (no JSON disk writes) comparing `trish
 | **Total Wall-Clock Time** | **3.11 s** | 16.32 s | **5.25× faster** |
 | **Max Peak RSS** | **124.6 MB** | 281.1 MB | **-55.7% RSS** |
 | **Objects / Value Nodes** | 250,415 (99.93% OID-resolved) | 192,999 `OBJECT-TYPE`s (100.00% OID-resolved) | `trishul-smi` includes `OBJECT-IDENTIFIER` nodes in `objects` |
-| **Types / Notifications** | 22,792 types · 16,164 notifs | 7,970 types · 16,184 notifs | Full SMIv2 + JSON IR v1.1 + 78 lint rules + `--fix` |
+| **Types / Notifications** | 22,792 types · 16,164 notifs | 7,970 types · 16,184 notifs | Full SMIv2 + JSON IR v1.1 + 12 lint rules + `--fix` |
 
 ### 1.2 Per-Vendor Breakdown (`1,768` MIBs, 20 Vendor Dirs)
 
@@ -87,7 +87,7 @@ Feature-wise subprocess benchmarks on **1 vCPU / 512 MiB** across the entire **1
 | **CLI Startup** (`--version` / `-V`, 5-run med.) | **1.36 ms** (0.9 MB) | `smilint` 1.58 ms · `smidump` 1.69 ms | **1.16×–1.24×** | Sub-millisecond cold RSS |
 | **Structured Compile** (`compile` JSON IR vs `smidump -f xml`) | **5.81 s** (max 179.2 MB) | `smidump -f xml` **71.23 s** (max 45.3 MB) | **12.3× faster** | **1,766 (99.9%)** vs **1,703 (96.3%)** (**+63 MIBs**) |
 | **Compile vs Flat Dump** (`compile` JSON IR vs `smidump -f identifiers`) | **5.81 s** (max 179.2 MB) | `smidump -f identifiers` **8.86 s** (max 40.5 MB) | **1.53× faster** | **1,766 (99.9%)** vs **1,723 (97.5%)** (**+43 MIBs**) |
-| **Semantic Linting** (`tsmi lint --profile core` vs `smilint -l 3`) | **4.08 s** (max 139.8 MB) | `smilint -l 3` **7.13 s** (max 40.3 MB) | **1.75× faster** | 78 rules, SARIF/JSON output, `--fix` auto-fixes |
+| **Semantic Linting** (`tsmi lint --profile core` vs `smilint -l 3`) | **4.08 s** (max 139.8 MB) | `smilint -l 3` **7.13 s** (max 40.3 MB) | **1.75× faster** | 12 rules, SARIF/JSON output, `--fix` auto-fixes |
 
 > **Memory & Coverage Trade-Off:** C `libsmi` uses leaner ASTs (`40–45 MB` max RSS on giant 250+ MIB enterprise batches), whereas `tsmi` keeps the full resolved SMIv2 closure in memory (`140–179 MB` max RSS, comfortably inside the 512 MiB cap). On real-world vendor coverage, `libsmi` failed on `39/39` `fortinet`, `25/30` `ericsson` (XML), and `1/243` `huawei`, while `tsmi` compiled **1,766 / 1,768 (99.9%)** to JSON IR v1.1.
 
