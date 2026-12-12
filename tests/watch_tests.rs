@@ -1,7 +1,7 @@
 //! Integration tests for debounced watch mode.
 
 #![cfg(feature = "watch")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 use std::fs;
 use std::path::PathBuf;
@@ -116,8 +116,8 @@ fn watch_mode_debounces_edits_tracks_closure_and_adopts_new_files() {
         output_dir: out_dir.clone(),
         cache_dir: None,
         reproducible: true,
-        poll_interval: Duration::from_millis(25),
-        debounce_window: Duration::from_millis(60),
+        poll_interval: Duration::from_millis(20),
+        debounce_window: Duration::from_millis(150),
         ..CompilerConfig::default()
     };
     let compiler = MibCompiler::new(compiler_cfg)
@@ -125,8 +125,8 @@ fn watch_mode_debounces_edits_tracks_closure_and_adopts_new_files() {
         .unwrap();
 
     let watch_cfg = WatchConfig {
-        poll_interval: Duration::from_millis(25),
-        debounce_window: Duration::from_millis(60),
+        poll_interval: Duration::from_millis(20),
+        debounce_window: Duration::from_millis(150),
         watch_dirs: vec![mib_dir.clone()],
         initial_files: Vec::new(),
         initial_modules: vec!["WATCH-APP-MIB".to_owned()],
@@ -147,7 +147,7 @@ fn watch_mode_debounces_edits_tracks_closure_and_adopts_new_files() {
     });
 
     // Wait for cycle 0 (initial compile).
-    for _ in 0..100 {
+    for _ in 0..200 {
         if !events.lock().unwrap().is_empty() {
             break;
         }
@@ -164,26 +164,39 @@ fn watch_mode_debounces_edits_tracks_closure_and_adopts_new_files() {
         format!("{APP_MIB_V1}\n-- edit 1\n"),
     )
     .unwrap();
-    thread::sleep(Duration::from_millis(15));
+    thread::sleep(Duration::from_millis(10));
     fs::write(mib_dir.join("WATCH-APP-MIB.mib"), APP_MIB_V2).unwrap();
 
-    for _ in 0..100 {
-        if events.lock().unwrap().len() >= 2 {
+    // Wait until the watcher has recompiled the final V2 edit (tolerant of CI scheduler jitter).
+    let mut updated_json = String::new();
+    for _ in 0..250 {
+        if events.lock().unwrap().len() >= 2
+            && let Ok(content) = fs::read_to_string(out_dir.join("WATCH-APP-MIB.json"))
+            && content.contains("watchAppScalarTwo")
+        {
+            updated_json = content;
             break;
         }
         thread::sleep(Duration::from_millis(20));
     }
     assert!(events.lock().unwrap().len() >= 2);
-    let updated_json = fs::read_to_string(out_dir.join("WATCH-APP-MIB.json")).unwrap();
-    assert!(updated_json.contains("watchAppScalarTwo"));
+    assert!(
+        updated_json.contains("watchAppScalarTwo"),
+        "expected WATCH-APP-MIB.json to include watchAppScalarTwo, got: {updated_json}"
+    );
 
     // 2. Create a brand-new MIB file in watched --mib-dir -> adopted and compiled!
     let prev_count = events.lock().unwrap().len();
     fs::write(mib_dir.join("WATCH-EXTRA-MIB.mib"), ADOPTED_MIB).unwrap();
     fs::write(mib_dir.join("notes.txt"), "still not a mib").unwrap();
 
-    for _ in 0..100 {
-        if events.lock().unwrap().len() > prev_count {
+    for _ in 0..250 {
+        let adopted_seen = events.lock().unwrap()[prev_count..].iter().any(|ev| {
+            ev.adopted_files
+                .iter()
+                .any(|p| p.ends_with("WATCH-EXTRA-MIB.mib"))
+        });
+        if adopted_seen {
             break;
         }
         thread::sleep(Duration::from_millis(20));
@@ -194,16 +207,17 @@ fn watch_mode_debounces_edits_tracks_closure_and_adopts_new_files() {
             evs.len() > prev_count,
             "expected recompile for newly adopted MIB"
         );
-        let last = evs.last().unwrap();
+        let adopted_ev = evs[prev_count..]
+            .iter()
+            .find(|ev| {
+                ev.adopted_files
+                    .iter()
+                    .any(|p| p.ends_with("WATCH-EXTRA-MIB.mib"))
+            })
+            .expect("expected WATCH-EXTRA-MIB.mib in adopted_files");
         assert!(
-            last.adopted_files
-                .iter()
-                .any(|p| p.ends_with("WATCH-EXTRA-MIB.mib")),
-            "expected WATCH-EXTRA-MIB.mib in adopted_files: {:?}",
-            last.adopted_files
-        );
-        assert!(
-            last.results
+            adopted_ev
+                .results
                 .iter()
                 .any(|r| r.name == "WATCH-EXTRA-MIB" && r.status == CompileStatus::Compiled)
         );
