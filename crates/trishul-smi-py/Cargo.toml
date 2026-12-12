@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "trishul-smi-rust"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "PyO3 Python extension module for trishul-smi, the pure-Rust SMIv1/SMIv2 MIB compiler, validator, and linter"
+
+[lib]
+name = "trishul_smi_rust"
+crate-type = ["cdylib"]
+
+[dependencies]
+trishul-smi = { path = "../..", default-features = false, features = ["zip", "parallel"] }
+pyo3 = { version = "0.24", features = ["extension-module"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

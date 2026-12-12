@@ -1,0 +1,77 @@
+[workspace]
+resolver = "3"
+members = [".", "crates/tsmi"]
+exclude = ["fuzz", "crates/trishul-smi-py"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/tosumitdhaka/trishul-smi-rust"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+result_large_err = "allow"
+
+[package]
+name = "trishul-smi"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure-Rust SMIv1/SMIv2 MIB compiler, validator, and linter emitting JSON IR Schema 1.1"
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tsmi"
+path = "src/bin/tsmi.rs"
+required-features = ["cli"]
+doc = false
+
+[[bench]]
+name = "smi_bench"
+harness = false
+
+[features]
+default = ["cli", "zip", "parallel", "watch"]
+cli = ["dep:clap"]
+zip = ["dep:zip"]
+parallel = ["dep:rayon"]
+watch = []
+http = ["dep:reqwest"]
+binary-cache = ["dep:postcard"]
+full = ["cli", "zip", "parallel", "watch", "http", "binary-cache"]
+
+[dependencies]
+memchr = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+clap = { version = "4", features = ["derive"], optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"], optional = true }
+rayon = { version = "1", optional = true }
+postcard = { version = "1", features = ["use-std"], optional = true }
+
+[dev-dependencies]
+criterion = "0.5"
+proptest = "1"

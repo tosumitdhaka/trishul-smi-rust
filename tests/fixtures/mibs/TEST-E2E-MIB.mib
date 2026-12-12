@@ -1,0 +1,38 @@
+TEST-E2E-MIB DEFINITIONS ::= BEGIN
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-TYPE, Integer32, Gauge32, enterprises
+        FROM SNMPv2-SMI;
+
+testE2EMib MODULE-IDENTITY
+    LAST-UPDATED "202601010000Z"
+    ORGANIZATION "Test"
+    CONTACT-INFO "none"
+    DESCRIPTION "End-to-end rendering test module."
+    REVISION "202601010000Z"
+    DESCRIPTION "Initial revision."
+    ::= { enterprises 99999 }
+
+status OBJECT-TYPE
+    SYNTAX INTEGER { up(1), down(2), testing(3) }
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "Status."
+    ::= { testE2EMib 1 }
+
+speed OBJECT-TYPE
+    SYNTAX Gauge32
+    UNITS "bits/second"
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "Speed."
+    ::= { testE2EMib 2 }
+
+flags OBJECT-TYPE
+    SYNTAX BITS { red(0), green(1), blue(2) }
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION "Flags."
+    ::= { testE2EMib 3 }
+
+END
