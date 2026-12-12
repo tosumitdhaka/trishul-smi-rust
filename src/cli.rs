@@ -23,8 +23,8 @@ use crate::compiler::MibCompiler;
 use crate::config::{CompilerConfig, default_cache_dir, validate_mib_name};
 use crate::error::TrishulError;
 use crate::linter::{
-    CheckId, FailLevel, FixSource, LintConfig, LintFormat, LintProfile, apply_fixes, lint_closure,
-    read_local_fix_source,
+    CheckId, FailLevel, FixSource, LintConfig, LintFormat, LintProfile, LintReport, apply_fixes,
+    lint_module, read_local_fix_source,
 };
 use crate::model::{CompileResult, CompileStatus, ValidationResult};
 use crate::parser::lexer::decode_bytes_lossy;
@@ -884,17 +884,6 @@ fn run_lint(args: &LintArgs) -> u8 {
         }
     }
 
-    let mut source_texts: BTreeMap<String, String> = BTreeMap::new();
-    for (mod_name, origin) in &resolve_result.source_paths {
-        let p = Path::new(origin);
-        if p.is_file()
-            && let Ok(file) = File::open(p)
-            && let Ok(Some(bytes)) = read_bounded_bytes(file, config.max_mib_size)
-        {
-            source_texts.insert(mod_name.clone(), decode_bytes_lossy(&bytes).into_owned());
-        }
-    }
-
     let lint_config = LintConfig {
         profile,
         select,
@@ -902,13 +891,43 @@ fn run_lint(args: &LintArgs) -> u8 {
         fail_level,
     };
 
-    let report = lint_closure(
-        &resolve_result.context,
-        &target_modules,
-        &lint_config,
-        &resolve_result.source_paths,
-        &source_texts,
-    );
+    // Load source text one target module at a time (skipping non-target transitive dependencies)
+    // so byte-offset -> line/col mapping does not retain the entire closure's source files in RAM.
+    let mut report = LintReport::default();
+    for target in &target_modules {
+        let resolved = resolve_result
+            .context
+            .aliases
+            .get(target)
+            .map_or(target.as_str(), String::as_str);
+        let Some(module) = resolve_result.context.modules.get(resolved) else {
+            continue;
+        };
+        report.modules_checked.push(module.name.clone());
+        let file = resolve_result
+            .source_paths
+            .get(&module.name)
+            .map(String::as_str);
+        let source_text = file.and_then(|origin| {
+            let p = Path::new(origin);
+            if p.is_file()
+                && let Ok(f) = File::open(p)
+                && let Ok(Some(bytes)) = read_bounded_bytes(f, config.max_mib_size)
+            {
+                Some(decode_bytes_lossy(&bytes).into_owned())
+            } else {
+                None
+            }
+        });
+        let diags = lint_module(
+            module,
+            &resolve_result.context,
+            &lint_config,
+            file,
+            source_text.as_deref(),
+        );
+        report.diagnostics.extend(diags);
+    }
 
     match report.format(lint_format) {
         Ok(formatted) => {

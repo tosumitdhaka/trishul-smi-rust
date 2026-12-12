@@ -141,20 +141,29 @@ impl Formatter for CompactIntArrayFormatter<'_> {
     }
 }
 
+/// Streams `value` as pretty-printed JSON with compact single-line `oid_path` arrays into `writer`.
+pub(crate) fn write_pretty_compact_json<T: Serialize, W: io::Write>(
+    module_name: &str,
+    value: &T,
+    writer: W,
+) -> Result<(), TrishulError> {
+    let formatter = CompactIntArrayFormatter::new();
+    let mut ser = Serializer::with_formatter(writer, formatter);
+    value
+        .serialize(&mut ser)
+        .map_err(|err| TrishulError::CodeGen {
+            module: module_name.to_owned(),
+            message: format!("JSON serialization failed: {err}"),
+        })
+}
+
 /// Serializes `value` to pretty-printed JSON bytes with compact single-line `oid_path` arrays.
 pub(crate) fn to_pretty_compact_json_bytes<T: Serialize>(
     module_name: &str,
     value: &T,
 ) -> Result<Vec<u8>, TrishulError> {
     let mut buf = Vec::with_capacity(4096);
-    let formatter = CompactIntArrayFormatter::new();
-    let mut ser = Serializer::with_formatter(&mut buf, formatter);
-    value
-        .serialize(&mut ser)
-        .map_err(|err| TrishulError::CodeGen {
-            module: module_name.to_owned(),
-            message: format!("JSON serialization failed: {err}"),
-        })?;
+    write_pretty_compact_json(module_name, value, &mut buf)?;
     Ok(buf)
 }
 
@@ -578,6 +587,17 @@ impl<'a> JsonFormatter<'a> {
     pub fn format(&self, module: &MibModule) -> Result<Vec<u8>, TrishulError> {
         let payload = self.build_payload(module);
         to_pretty_compact_json_bytes(&module.name, &payload)
+    }
+
+    /// Streams `module` as UTF-8 JSON IR Schema 1.1 directly into `writer` without
+    /// allocating an intermediate output byte buffer.
+    pub(crate) fn format_to_writer<W: io::Write>(
+        &self,
+        module: &MibModule,
+        writer: W,
+    ) -> Result<(), TrishulError> {
+        let payload = self.build_payload(module);
+        write_pretty_compact_json(&module.name, &payload, writer)
     }
 
     /// Serializes `module` to a UTF-8 JSON IR Schema 1.1 `String`.

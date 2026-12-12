@@ -3,15 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::config::{CompilerConfig, validate_mib_name};
 use crate::error::TrishulError;
-use crate::model::{CompileResult, CompileStatus};
+use crate::model::{CompileResult, CompileStatus, MibModule};
 use crate::output::{
-    JsonArtifactMetadata, JsonFormatter, JsonModuleArtifact, MANIFEST_FILENAME, OID_INDEX_FILENAME,
-    atomic_write_file, build_manifest_bytes, build_oid_index,
+    JsonArtifactMetadata, JsonFormatter, JsonModuleArtifactRef, MANIFEST_FILENAME,
+    OID_INDEX_FILENAME, atomic_write_file, atomic_write_with, build_manifest_bytes_refs,
+    build_oid_index_refs,
 };
 use crate::parser::lexer::decode_bytes_lossy;
 use crate::parser::sniffer::{extract_declared_module_name, is_mib_file};
@@ -352,8 +354,10 @@ impl MibCompiler {
             }
         }
 
+        let need_sidecars =
+            !self.config.dry_run && (self.config.emit_manifest || self.config.emit_oid_index);
         let mut results: Vec<CompileResult> = Vec::new();
-        let mut emitted_artifacts: Vec<JsonModuleArtifact> = Vec::new();
+        let mut emitted_sidecar_entries: Vec<(String, &MibModule)> = Vec::new();
 
         for mod_name in emit_order {
             let Some(module) = resolution.context.modules.get(&mod_name) else {
@@ -363,18 +367,19 @@ impl MibCompiler {
 
             let mut output_paths = Vec::new();
             if emit_json {
-                let json_bytes = formatter.format(module)?;
                 let filename = format!("{}{}", module.name, JsonFormatter::FILE_SUFFIX);
                 let out_path = self.config.output_dir.join(&filename);
-                if !self.config.dry_run {
-                    atomic_write_file(&module.name, &out_path, &json_bytes)?;
+                if self.config.dry_run {
+                    formatter.format_to_writer(module, io::sink())?;
+                } else {
+                    atomic_write_with(&module.name, &out_path, |writer| {
+                        formatter.format_to_writer(module, writer)
+                    })?;
                 }
                 output_paths.push(out_path);
-                emitted_artifacts.push(JsonModuleArtifact {
-                    module: module.name.clone(),
-                    file: filename,
-                    module_data: module.clone(),
-                });
+                if need_sidecars {
+                    emitted_sidecar_entries.push((filename, module));
+                }
             }
 
             let is_explicit = requested_set.contains(module.name.as_str())
@@ -442,9 +447,18 @@ impl MibCompiler {
         }
 
         // Write optional sidecars when not in dry_run and at least one JSON module was emitted.
-        if !self.config.dry_run && !emitted_artifacts.is_empty() {
+        if need_sidecars && !emitted_sidecar_entries.is_empty() {
+            let emitted_refs: Vec<JsonModuleArtifactRef<'_>> = emitted_sidecar_entries
+                .iter()
+                .map(|(file, module)| JsonModuleArtifactRef {
+                    module: module.name.as_str(),
+                    file: file.as_str(),
+                    module_data: module,
+                })
+                .collect();
+
             if self.config.emit_oid_index {
-                let oid_index = build_oid_index(&metadata, &emitted_artifacts)?;
+                let oid_index = build_oid_index_refs(&metadata, &emitted_refs)?;
                 let oid_index_path = self.config.output_dir.join(OID_INDEX_FILENAME);
                 atomic_write_file(OID_INDEX_FILENAME, &oid_index_path, &oid_index.bytes)?;
                 if !oid_index.warnings.is_empty()
@@ -456,9 +470,9 @@ impl MibCompiler {
 
             if self.config.emit_manifest {
                 let oid_index_ref = self.config.emit_oid_index.then_some(OID_INDEX_FILENAME);
-                let manifest_bytes = build_manifest_bytes(
+                let manifest_bytes = build_manifest_bytes_refs(
                     &metadata,
-                    &emitted_artifacts,
+                    &emitted_refs,
                     oid_index_ref,
                     self.config.permissive,
                 )?;
