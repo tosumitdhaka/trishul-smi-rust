@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::ser::{Formatter, PrettyFormatter, Serializer};
@@ -146,15 +148,24 @@ pub(crate) fn write_pretty_compact_json<T: Serialize, W: io::Write>(
     module_name: &str,
     value: &T,
     writer: W,
+    target_path: Option<&Path>,
 ) -> Result<(), TrishulError> {
     let formatter = CompactIntArrayFormatter::new();
     let mut ser = Serializer::with_formatter(writer, formatter);
-    value
-        .serialize(&mut ser)
-        .map_err(|err| TrishulError::CodeGen {
-            module: module_name.to_owned(),
-            message: format!("JSON serialization failed: {err}"),
-        })
+    value.serialize(&mut ser).map_err(|err| {
+        if err.is_io() {
+            TrishulError::Writer {
+                module: module_name.to_owned(),
+                path: target_path.map(Path::to_path_buf).unwrap_or_default(),
+                source: Arc::new(io::Error::from(err)),
+            }
+        } else {
+            TrishulError::CodeGen {
+                module: module_name.to_owned(),
+                message: format!("JSON serialization failed: {err}"),
+            }
+        }
+    })
 }
 
 /// Serializes `value` to pretty-printed JSON bytes with compact single-line `oid_path` arrays.
@@ -163,7 +174,7 @@ pub(crate) fn to_pretty_compact_json_bytes<T: Serialize>(
     value: &T,
 ) -> Result<Vec<u8>, TrishulError> {
     let mut buf = Vec::with_capacity(4096);
-    write_pretty_compact_json(module_name, value, &mut buf)?;
+    write_pretty_compact_json(module_name, value, &mut buf, None)?;
     Ok(buf)
 }
 
@@ -595,9 +606,10 @@ impl<'a> JsonFormatter<'a> {
         &self,
         module: &MibModule,
         writer: W,
+        target_path: Option<&Path>,
     ) -> Result<(), TrishulError> {
         let payload = self.build_payload(module);
-        write_pretty_compact_json(&module.name, &payload, writer)
+        write_pretty_compact_json(&module.name, &payload, writer, target_path)
     }
 
     /// Serializes `module` to a UTF-8 JSON IR Schema 1.1 `String`.
@@ -893,5 +905,44 @@ mod tests {
         );
         // Non-oid_path arrays remain pretty-printed
         assert!(text.contains("\"names\": [\n"), "got:\n{text}");
+    }
+
+    #[test]
+    fn format_to_writer_maps_io_error_to_trishul_writer_error() {
+        struct FailingWriter;
+        impl io::Write for FailingWriter {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "simulated disk full",
+                ))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let module = MibModule {
+            name: "IO-ERR-MIB".to_owned(),
+            ..Default::default()
+        };
+        let formatter = JsonFormatter::new(true, true);
+        let path = Path::new("/tmp/io-err-mib.json");
+        let err = formatter
+            .format_to_writer(&module, FailingWriter, Some(path))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                TrishulError::Writer {
+                    ref module,
+                    path: ref err_path,
+                    ref source,
+                } if module == "IO-ERR-MIB"
+                    && err_path == path
+                    && source.kind() == io::ErrorKind::BrokenPipe
+            ),
+            "expected TrishulError::Writer(BrokenPipe), got: {err:?}"
+        );
     }
 }

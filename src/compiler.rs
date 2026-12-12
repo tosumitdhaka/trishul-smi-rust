@@ -370,10 +370,10 @@ impl MibCompiler {
                 let filename = format!("{}{}", module.name, JsonFormatter::FILE_SUFFIX);
                 let out_path = self.config.output_dir.join(&filename);
                 if self.config.dry_run {
-                    formatter.format_to_writer(module, io::sink())?;
+                    formatter.format_to_writer(module, io::sink(), None)?;
                 } else {
                     atomic_write_with(&module.name, &out_path, |writer| {
-                        formatter.format_to_writer(module, writer)
+                        formatter.format_to_writer(module, writer, Some(&out_path))
                     })?;
                 }
                 output_paths.push(out_path);

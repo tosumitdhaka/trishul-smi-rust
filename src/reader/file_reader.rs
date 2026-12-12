@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::SystemTime;
 
 use crate::config::validate_mib_name;
 use crate::error::TrishulError;
@@ -15,6 +16,13 @@ use crate::reader::{
     FetchedMib, HEADER_SNIFF_LIMIT, MIB_EXTENSIONS, MibReader, read_bounded_bytes, sha256_hex,
 };
 
+/// Cached header-sniff index keyed on the root directory's modification timestamp.
+#[derive(Debug)]
+struct CachedHeaderIndex {
+    dir_mtime: Option<SystemTime>,
+    entries: HashMap<String, PathBuf>,
+}
+
 /// Local directory MIB reader.
 #[derive(Debug, Clone)]
 pub struct FileReader {
@@ -22,7 +30,7 @@ pub struct FileReader {
     canonical_root: PathBuf,
     max_size: usize,
     source_label: String,
-    header_index: Arc<OnceLock<HashMap<String, PathBuf>>>,
+    header_index: Arc<RwLock<Option<CachedHeaderIndex>>>,
 }
 
 impl FileReader {
@@ -65,7 +73,7 @@ impl FileReader {
             canonical_root,
             max_size,
             source_label,
-            header_index: Arc::new(OnceLock::new()),
+            header_index: Arc::new(RwLock::new(None)),
         })
     }
 
@@ -189,6 +197,20 @@ impl FileReader {
         })
     }
 
+    fn current_dir_mtime(&self) -> Option<SystemTime> {
+        fs::metadata(&self.canonical_root)
+            .and_then(|m| m.modified())
+            .ok()
+    }
+
+    fn invalidate_header_index(&self) {
+        let mut guard = self
+            .header_index
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = None;
+    }
+
     fn build_header_index(&self, mib_name: &str) -> Result<HashMap<String, PathBuf>, TrishulError> {
         let read_dir = fs::read_dir(&self.canonical_root).map_err(|err| TrishulError::Writer {
             module: mib_name.to_owned(),
@@ -250,24 +272,88 @@ impl FileReader {
         Ok(index)
     }
 
-    fn get_or_build_header_index(
-        &self,
-        mib_name: &str,
-    ) -> Result<&HashMap<String, PathBuf>, TrishulError> {
-        if let Some(index) = self.header_index.get() {
-            return Ok(index);
+    fn lookup_header_index(&self, mib_name: &str) -> Result<Option<PathBuf>, TrishulError> {
+        let current_mtime = self.current_dir_mtime();
+        let key = mib_name.to_ascii_uppercase();
+
+        if let Some(cur) = current_mtime {
+            let guard = self
+                .header_index
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(cached) = guard.as_ref()
+                && cached.dir_mtime == Some(cur)
+            {
+                return Ok(cached.entries.get(&key).cloned());
+            }
         }
-        let built = self.build_header_index(mib_name)?;
-        Ok(self.header_index.get_or_init(|| built))
+
+        let entries = self.build_header_index(mib_name)?;
+        let found = entries.get(&key).cloned();
+        let mut guard = self
+            .header_index
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = Some(CachedHeaderIndex {
+            dir_mtime: current_mtime,
+            entries,
+        });
+        Ok(found)
     }
 
     fn scan_misnamed_files(&self, mib_name: &str) -> Result<Option<FetchedMib>, TrishulError> {
-        let index = self.get_or_build_header_index(mib_name)?;
-        let key = mib_name.to_ascii_uppercase();
-        let Some(canonical) = index.get(&key) else {
+        let Some(cached_path) = self.lookup_header_index(mib_name)? else {
             return Ok(None);
         };
-        self.read_file_bounded(canonical, mib_name).map(Some)
+
+        let canonical = match canonicalize_normalized(&cached_path) {
+            Ok(path) if path.starts_with(&self.canonical_root) => path,
+            Ok(_) => {
+                self.invalidate_header_index();
+                return Ok(None);
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                self.invalidate_header_index();
+                return Ok(None);
+            }
+            Err(err) => {
+                return Err(TrishulError::Writer {
+                    module: mib_name.to_owned(),
+                    path: cached_path,
+                    source: Arc::new(err),
+                });
+            }
+        };
+
+        match fs::metadata(&canonical) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => {
+                self.invalidate_header_index();
+                return Ok(None);
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                self.invalidate_header_index();
+                return Ok(None);
+            }
+            Err(err) => {
+                return Err(TrishulError::Writer {
+                    module: mib_name.to_owned(),
+                    path: canonical,
+                    source: Arc::new(err),
+                });
+            }
+        }
+
+        match self.read_file_bounded(&canonical, mib_name) {
+            Ok(fetched) => Ok(Some(fetched)),
+            Err(TrishulError::Writer { ref source, .. })
+                if source.kind() == ErrorKind::NotFound =>
+            {
+                self.invalidate_header_index();
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 }
 
@@ -353,7 +439,7 @@ mod tests {
 
         let reader = FileReader::new(&dir.path, 1024 * 1024).unwrap();
         assert!(
-            reader.header_index.get().is_none(),
+            reader.header_index.read().unwrap().is_none(),
             "header index should not be built eagerly"
         );
 
@@ -364,23 +450,109 @@ mod tests {
             fetched.declared_name.as_deref(),
             Some("MISNAMED-VENDOR-MIB")
         );
-        assert!(reader.header_index.get().is_some());
-
-        // Adding a new misnamed file after the index was built should NOT trigger a rescan;
-        // repeated misses hit the cached index.
-        fs::write(
-            dir.path.join("late_arrival.dat"),
-            "LATE-ARRIVAL-MIB DEFINITIONS ::= BEGIN\nEND\n",
-        )
-        .unwrap();
-        let err = reader.fetch("LATE-ARRIVAL-MIB").unwrap_err();
-        assert!(matches!(err, TrishulError::MibNotFound { .. }));
+        assert!(reader.header_index.read().unwrap().is_some());
 
         // Cloned readers share the same cached header index.
         let cloned = reader.clone();
-        assert!(cloned.header_index.get().is_some());
+        assert!(cloned.header_index.read().unwrap().is_some());
         let fetched_again = cloned.fetch("MISNAMED-VENDOR-MIB").unwrap();
         assert_eq!(fetched_again.content, content);
+    }
+
+    #[test]
+    fn header_index_refreshes_on_deleted_and_added_misnamed_files() {
+        let dir = TempDir::new("refresh_cache");
+        let initial_path = dir.path.join("vendor_dump_01.dat");
+        let initial_content = "MISNAMED-VENDOR-MIB DEFINITIONS ::= BEGIN\nEND\n";
+        fs::write(&initial_path, initial_content).unwrap();
+
+        let reader = FileReader::new(&dir.path, 1024 * 1024).unwrap();
+        let fetched = reader.fetch("MISNAMED-VENDOR-MIB").unwrap();
+        assert_eq!(fetched.content, initial_content);
+
+        // Delete the cached file and add a new misnamed file.
+        fs::remove_file(&initial_path).unwrap();
+        let late_content = "LATE-ARRIVAL-MIB DEFINITIONS ::= BEGIN\nEND\n";
+        fs::write(dir.path.join("late_arrival.dat"), late_content).unwrap();
+
+        // Simulate coarse 1s filesystem mtime granularity where dir_mtime still matches the cache.
+        {
+            let cur_mtime = reader.current_dir_mtime();
+            let mut guard = reader.header_index.write().unwrap();
+            if let Some(cached) = guard.as_mut() {
+                cached.dir_mtime = cur_mtime;
+            }
+        }
+
+        // Fetching the deleted file must hit the fallback, invalidate the cache, and return
+        // MibNotFound (never TrishulError::Writer).
+        let err = reader.fetch("MISNAMED-VENDOR-MIB").unwrap_err();
+        assert!(
+            matches!(err, TrishulError::MibNotFound { .. }),
+            "expected MibNotFound for deleted cached file, got: {err:?}"
+        );
+        assert!(
+            reader.header_index.read().unwrap().is_none(),
+            "cache should be invalidated after deleted-file fallback"
+        );
+
+        // Subsequent fetch rebuilds the index and discovers the newly added misnamed file.
+        let fetched_late = reader.fetch("LATE-ARRIVAL-MIB").unwrap();
+        assert_eq!(fetched_late.content, late_content);
+
+        // Verify mtime-mismatch invalidation: force stale cached mtime, add another file,
+        // and verify automatic rebuild without needing a deleted-file miss.
+        let second_content = "SECOND-ARRIVAL-MIB DEFINITIONS ::= BEGIN\nEND\n";
+        fs::write(dir.path.join("second_arrival.dat"), second_content).unwrap();
+        {
+            let mut guard = reader.header_index.write().unwrap();
+            if let Some(cached) = guard.as_mut() {
+                cached.dir_mtime = Some(SystemTime::UNIX_EPOCH);
+            }
+        }
+        let fetched_second = reader.fetch("SECOND-ARRIVAL-MIB").unwrap();
+        assert_eq!(fetched_second.content, second_content);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn header_index_invalidates_on_escaping_symlink_replacement() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new("escape_root");
+        let outside = TempDir::new("escape_outside");
+        let outside_file = outside.path.join("secret.mib");
+        fs::write(
+            &outside_file,
+            "MISNAMED-VENDOR-MIB DEFINITIONS ::= BEGIN\nEND\n",
+        )
+        .unwrap();
+
+        let cached_file = dir.path.join("vendor_dump_01.dat");
+        fs::write(
+            &cached_file,
+            "MISNAMED-VENDOR-MIB DEFINITIONS ::= BEGIN\nEND\n",
+        )
+        .unwrap();
+
+        let reader = FileReader::new(&dir.path, 1024 * 1024).unwrap();
+        assert!(reader.fetch("MISNAMED-VENDOR-MIB").is_ok());
+
+        // Replace cached file with a symlink pointing outside canonical_root and simulate
+        // coarse mtime granularity where the cache still looks valid.
+        fs::remove_file(&cached_file).unwrap();
+        symlink(&outside_file, &cached_file).unwrap();
+        {
+            let cur_mtime = reader.current_dir_mtime();
+            let mut guard = reader.header_index.write().unwrap();
+            if let Some(cached) = guard.as_mut() {
+                cached.dir_mtime = cur_mtime;
+            }
+        }
+
+        let err = reader.fetch("MISNAMED-VENDOR-MIB").unwrap_err();
+        assert!(matches!(err, TrishulError::MibNotFound { .. }));
+        assert!(reader.header_index.read().unwrap().is_none());
     }
 
     #[test]
