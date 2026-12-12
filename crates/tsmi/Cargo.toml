@@ -11,4 +11,4 @@ description = "Library alias crate re-exporting trishul-smi"
 workspace = true
 
 [dependencies]
-trishul-smi = { path = "../..", default-features = false }
+trishul-smi = { version = "0.1.1", path = "../..", default-features = false }
