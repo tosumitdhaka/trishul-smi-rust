@@ -1,17 +1,30 @@
+<div align="center">
+
 # trishul-smi-rust
 
-[![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-smi-rust/ci.yml?branch=main&style=flat)](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml)
-[![MSRV](https://img.shields.io/badge/MSRV-1.88-E8792A?style=flat)](Cargo.toml)
+**Compile vendor MIBs into JSON before your SNMP application starts.**
+
+[![crates.io trishul-smi](https://img.shields.io/crates/v/trishul-smi?style=flat&color=E8792A)](https://crates.io/crates/trishul-smi)
+[![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-2563EB?style=flat)](Cargo.toml)
+[![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-smi-rust/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-smi-rust?style=flat&color=16A34A)](LICENSE)
 
-Compile vendor MIBs into JSON before your SNMP application starts. The Rust
-compiler resolves SMIv1 and SMIv2 imports and object identifiers (OIDs), so
+[![crates.io downloads](https://img.shields.io/crates/d/trishul-smi?style=flat&label=crates%20downloads&color=0EA5E9)](https://crates.io/crates/trishul-smi)
+[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-smi-rust?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-smi-rust/stargazers)
+
+**[1,768/1,768 LibreNMS MIBs](docs/benchmarks.md)** · **4.16 s** for CLI JSON export (v0.1.1)
+
+[Quick start](#quickstart) · [Installation](#installation) · [Benchmarks](#benchmarks) · [Docs](#documentation)
+
+<sub>Part of the <a href="https://www.trishul-dev.com/">Trishul Ecosystem</a></sub>
+
+</div>
+
+The Rust compiler resolves SMIv1 and SMIv2 imports and object identifiers (OIDs), so
 your application can load the result without parsing ASN.1 at runtime.
 
 Use the [CLI](docs/cli.md) to check MIBs in CI, embed the [Rust library](docs/rust-api.md),
 or call the same compiler from [Python](https://pypi.org/project/trishul-smi-rust/).
-
-[Quickstart](#quickstart) · [Installation](#installation) · [Benchmarks](#benchmarks) · [Documentation](#documentation)
 
 ## Quickstart
 
