@@ -58,13 +58,15 @@ All benchmarks execute strictly **apples-to-apples within the same ecosystem** u
 
 Full **1,768-MIB** LibreNMS real-world corpus (`20` vendor directories) comparing native Rust (`trishul-smi-rust 0.1.1`) against [`mib-rs 0.10.0`](https://crates.io/crates/mib-rs) (Rust) and `libsmi 0.4.8` (`smidump` / `smilint` C CLI):
 
-| Workload (`v0.1.1` vs Native Flagbearer) | Coverage / Quality | Wall-Clock Time | Max Peak RSS | Result |
-| --- | --- | ---: | ---: | --- |
-| **Rust Crate** (in-memory resolve) vs `mib-rs 0.10.0` | **1,768/1,768** · **250,510/250,510 OIDs** | **1.94 s** vs 15.97 s | **104.9 MB** vs 281.1 MB | **8.25× faster, −63% RSS** |
-| **CLI Compile** (`tsmi` JSON) vs `libsmi 0.4.8` (`smidump -f xml`) | **1,768 (100.0%)** vs 1,703 (96.3%) | **4.16 s** vs 89.06 s | 105.6 MB vs 48.0 MB | **21.4× faster, +65 MIBs** |
-| **CLI Compile** (`tsmi` JSON) vs `libsmi 0.4.8` (`smidump -f identifiers`) | **1,768 (100.0%)** vs 1,723 (97.5%) | **4.16 s** vs 11.07 s | 105.6 MB vs 40.5 MB | **2.66× faster, +45 MIBs** |
-| **CLI Lint** (`tsmi lint`) vs `libsmi 0.4.8` (`smilint -l 3`) | 12 rules · SARIF 2.1.0 · `--fix` | **2.76 s** vs 7.57 s | 106.3 MB vs 40.3 MB | **2.74× faster** |
-| **CLI Startup** (`--version` / `-V`, 5-run med.) vs `libsmi 0.4.8` | Sub-megabyte cold RSS | **2.24 ms** vs 2.46–2.62 ms | **0.8 MB** | **1.10×–1.17× faster** |
+| Workload (vs Native Flagbearer) | v0.1.1 (Current) | Peer Baseline | Peak RSS (tsmi / Peer) | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Rust Crate Resolve vs `mib-rs 0.10.0` | **1.94 s** | 16.0 s | 104.9 / 281.1 MB | **8.25×** |
+| CLI Compile vs `libsmi 0.4.8` (`smidump -f xml`) | **4.16 s** | 89.1 s | 105.6 / 48.0 MB | **21.4×** |
+| CLI Compile vs `libsmi 0.4.8` (`smidump -f identifiers`) | **4.16 s** | 11.1 s | 105.6 / 40.5 MB | **2.66×** |
+| CLI Lint vs `libsmi 0.4.8` (`smilint -l 3`) | **2.76 s** | 7.57 s | 106.3 / 40.3 MB | **2.74×** |
+| CLI Cold Startup (`--version` / `-V`) | **2.24 ms** | 2.46–2.62 ms | 0.8 MB | **1.10×–1.17×** |
+
+*Coverage & RSS notes:* `trishul-smi-rust` resolves **1,768/1,768** MIBs (100.0%, 250,510/250,510 OIDs) and uses −63% RSS vs `mib-rs`, while compiling +65 MIBs over `smidump -f xml` (1,703) and +45 over `smidump -f identifiers` (1,723). `tsmi lint` runs 12 rules with SARIF 2.1.0 and `--fix`; CLI startup is a 5-run median.
 
 > C `libsmi` keeps lower peak RSS (`40–48 MB`) on 250+ MIB enterprise batches, whereas `tsmi` emits full JSON IR across **100.0%** of the corpus without `libsmi`'s `SIGSEGV` crashes on vendor MIBs. Per-vendor breakdowns and synthetic benchmarks live in [**docs/benchmarks.md**](docs/benchmarks.md).
 
@@ -72,11 +74,13 @@ Full **1,768-MIB** LibreNMS real-world corpus (`20` vendor directories) comparin
 
 Apples-to-apples Python-to-Python JSON compilation comparing the **`trishul-smi-rust 0.1.1` PyO3 wheel** against **`pysmi 2.0.1`** (`JsonCodeGen`) and pure-Python **`trishul-smi 0.6.1`** (isolated subprocesses, cold output dir, 1 warmup + 7-run median on bundled fixtures; single cold batch per vendor dir on the 1,768-MIB LibreNMS corpus):
 
-| Workload (JSON Compilation from Python) | `trishul-smi-rust 0.1.1` (PyO3) | `pysmi 2.0.1` (`JsonCodeGen`) | `trishul-smi 0.6.1` (Pure Python) | PyO3 Speedup & Memory |
-| --- | ---: | ---: | ---: | --- |
-| **Standard RFC Closure** (`IF-MIB` + `SNMPv2-MIB`, 6 MIBs) | **3.40 ms** (**13.2 MB**) | 140.27 ms (36.0 MB) | 212.50 ms (24.3 MB) | **41.2×** vs `pysmi` (−63% RSS) · **62.4×** vs pure Python |
-| **Bundled Fixture Suite** (8 MIBs in `tests/fixtures/mibs`) | **8.36 ms** (**13.2 MB**) | 158.48 ms (36.0 MB) | 497.21 ms (24.4 MB) | **19.0×** vs `pysmi` (−63% RSS) · **59.5×** vs pure Python |
-| **LibreNMS Corpus** (1,768 MIBs, 20 vendor dirs) | **4.03 s** (**109.1 MB**, **1,768/1,768**) | — | 42.44 s (258.8 MB, 1,747/1,768) | **10.5×** faster, **−58% RSS**, **+21 MIBs** |
+| Workload (JSON Compilation from Python) | PyO3 v0.1.1 (Current) | pysmi 2.0.1 | trishul-smi 0.6.1 | vs pysmi | vs Pure Python |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard RFC Closure (6 MIBs) | **3.40 ms** | 140.3 ms | 212.5 ms | **41.2×** | **62.4×** |
+| Bundled Fixture Suite (8 MIBs) | **8.36 ms** | 158.5 ms | 497.2 ms | **19.0×** | **59.5×** |
+| LibreNMS Corpus (1,768 MIBs, 20 vendors) | **4.03 s** | — | 42.4 s | — | **10.5×** |
+
+*Peak RSS & coverage:* Standard RFC (`IF-MIB` + `SNMPv2-MIB`) and Bundled Fixture (`tests/fixtures/mibs`) peak RSS is **13.2 MB** for PyO3 vs 36.0 MB for `pysmi` (−63%) and 24.3–24.4 MB for pure Python. On LibreNMS, PyO3 uses **109.1 MB** vs 258.8 MB (−58% RSS) and compiles **1,768/1,768** vs 1,747/1,768 (+21 MIBs).
 
 ## Installation
 
@@ -153,9 +157,9 @@ tsmi check --fast -f json ./mibs/
 
 | Code | Meaning |
 | :---: | --- |
-| `0` | Success (or lint findings below `--fail-level`) |
-| `1` | Compilation error, lint findings meeting `--fail-level`, or validation failure |
-| `2` | CLI usage error or invocation of a disabled Cargo feature |
+| 0 | Success (or lint findings below `--fail-level`) |
+| 1 | Compilation error, lint findings meeting `--fail-level`, or validation failure |
+| 2 | CLI usage error or invocation of a disabled Cargo feature |
 
 </details>
 
