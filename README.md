@@ -14,7 +14,7 @@
 [![PyPI downloads](https://img.shields.io/pepy/dt/trishul-smi-rust?style=flat&label=PyPI%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-smi-rust)
 [![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-smi-rust?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-smi-rust/stargazers)
 
-**21.4× faster** than libsmi · **10.5× faster** than Python · **1,768/1,768** LibreNMS MIBs · **0 `unsafe`** Rust
+**21.4× faster** than libsmi · **8.25× faster** than mib-rs · **1,768/1,768** LibreNMS MIBs · **0 `unsafe`** Rust
 
 [Why trishul-smi-rust](#why-trishul-smi-rust) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Quickstart](#quickstart) · [Features](#feature-flags--capabilities) · [Docs](#documentation)
 
@@ -52,17 +52,31 @@ See [**docs/architecture.md**](docs/architecture.md) for the full 7-layer breakd
 
 ## Benchmarks
 
-Constrained-resource, apples-to-apples **`v0.1.1`** benchmarks executed under identical limits (**1 vCPU core** via `taskset -c 0`, **512 MiB** address-space cap via `prlimit`, 100% offline) across the full **1,768-MIB** LibreNMS real-world corpus (`20` vendor directories) on `Intel(R) Xeon(R) 6985P-C` (`rustc 1.100.1 --release`, `Python 3.11.2`):
+All benchmarks execute strictly **apples-to-apples within the same ecosystem** under identical constrained resources (**1 vCPU core** via `taskset -c 0`, **512 MiB** virtual address-space cap via `prlimit`, 100% offline) on `Intel(R) Xeon(R) 6985P-C` (`rustc 1.100.1 --release`, `Python 3.11.2`).
 
-| Comparison (`v0.1.1` vs Peer) | Coverage / Quality | Wall-Clock Time | Max Peak RSS | Result |
+### Native Rust Crate & `tsmi` CLI vs Same-Ecosystem Flagbearers (`v0.1.1`)
+
+Full **1,768-MIB** LibreNMS real-world corpus (`20` vendor directories) comparing native Rust (`trishul-smi-rust 0.1.1`) against [`mib-rs 0.10.0`](https://crates.io/crates/mib-rs) (Rust) and `libsmi 0.4.8` (`smidump` / `smilint` C CLI):
+
+| Workload (`v0.1.1` vs Native Flagbearer) | Coverage / Quality | Wall-Clock Time | Max Peak RSS | Result |
 | --- | --- | ---: | ---: | --- |
-| **CLI Compile** (`tsmi`) vs `libsmi 0.4.8` (`smidump -f xml`) | **1,768 (100.0%)** vs 1,703 (96.3%) | **4.16 s** vs 89.06 s | 105.6 MB vs 48.0 MB | **21.4× faster, +65 MIBs** |
+| **Rust Crate** (in-memory resolve) vs `mib-rs 0.10.0` | **1,768/1,768** · **250,510/250,510 OIDs** | **1.94 s** vs 15.97 s | **104.9 MB** vs 281.1 MB | **8.25× faster, −63% RSS** |
+| **CLI Compile** (`tsmi` JSON) vs `libsmi 0.4.8` (`smidump -f xml`) | **1,768 (100.0%)** vs 1,703 (96.3%) | **4.16 s** vs 89.06 s | 105.6 MB vs 48.0 MB | **21.4× faster, +65 MIBs** |
+| **CLI Compile** (`tsmi` JSON) vs `libsmi 0.4.8` (`smidump -f identifiers`) | **1,768 (100.0%)** vs 1,723 (97.5%) | **4.16 s** vs 11.07 s | 105.6 MB vs 40.5 MB | **2.66× faster, +45 MIBs** |
 | **CLI Lint** (`tsmi lint`) vs `libsmi 0.4.8` (`smilint -l 3`) | 12 rules · SARIF 2.1.0 · `--fix` | **2.76 s** vs 7.57 s | 106.3 MB vs 40.3 MB | **2.74× faster** |
-| **Python PyO3** (`trishul-smi-rust`) vs Python `trishul-smi 0.6.1` | **1,768 (100.0%)** vs 1,747 (98.8%) | **4.03 s** vs 42.44 s | **109.1 MB** vs 258.8 MB | **10.5× faster, −58% RSS, +21 MIBs** |
-| **Native Rust API** vs Python `trishul-smi 0.6.1` (JSON IR v1.1) | **100%** JSON IR v1.1 parity (Core 10) | **4.11 s** vs 42.44 s | **105.0 MB** vs 258.8 MB | **10.3× faster, −59% RSS** |
-| **Rust API** (resolve-only) vs `mib-rs 0.10.0` | **1,768/1,768** · **250,510/250,510 OIDs** | **1.94 s** vs 15.97 s | **104.9 MB** vs 281.1 MB | **8.25× faster, −63% RSS** |
+| **CLI Startup** (`--version` / `-V`, 5-run med.) vs `libsmi 0.4.8` | Sub-megabyte cold RSS | **2.24 ms** vs 2.46–2.62 ms | **0.8 MB** | **1.10×–1.17× faster** |
 
-> Cold CLI invocations run **28×–97× faster** than pure-Python `tsmi` (`2.24 ms` cold `--version` at `0.8 MB` RSS). Note that C `libsmi` keeps lower peak RSS (`40–48 MB`) on 250+ MIB enterprise batches, whereas `tsmi` emits full JSON IR without `libsmi`'s `SIGSEGV` crashes on vendor MIBs. Full 20-vendor breakdowns and methodology live in [**docs/benchmarks.md**](docs/benchmarks.md).
+> C `libsmi` keeps lower peak RSS (`40–48 MB`) on 250+ MIB enterprise batches, whereas `tsmi` emits full JSON IR across **100.0%** of the corpus without `libsmi`'s `SIGSEGV` crashes on vendor MIBs. Per-vendor breakdowns and synthetic benchmarks live in [**docs/benchmarks.md**](docs/benchmarks.md).
+
+### Python Bindings (`trishul-smi-rust` PyO3) vs Python Ecosystem
+
+Apples-to-apples Python-to-Python JSON compilation comparing the **`trishul-smi-rust 0.1.1` PyO3 wheel** against **`pysmi 2.0.1`** (`JsonCodeGen`) and pure-Python **`trishul-smi 0.6.1`** (isolated subprocesses, cold output dir, 1 warmup + 7-run median on bundled fixtures; single cold batch per vendor dir on the 1,768-MIB LibreNMS corpus):
+
+| Workload (JSON Compilation from Python) | `trishul-smi-rust 0.1.1` (PyO3) | `pysmi 2.0.1` (`JsonCodeGen`) | `trishul-smi 0.6.1` (Pure Python) | PyO3 Speedup & Memory |
+| --- | ---: | ---: | ---: | --- |
+| **Standard RFC Closure** (`IF-MIB` + `SNMPv2-MIB`, 6 MIBs) | **3.40 ms** (**13.2 MB**) | 140.27 ms (36.0 MB) | 212.50 ms (24.3 MB) | **41.2×** vs `pysmi` (−63% RSS) · **62.4×** vs pure Python |
+| **Bundled Fixture Suite** (8 MIBs in `tests/fixtures/mibs`) | **8.36 ms** (**13.2 MB**) | 158.48 ms (36.0 MB) | 497.21 ms (24.4 MB) | **19.0×** vs `pysmi` (−63% RSS) · **59.5×** vs pure Python |
+| **LibreNMS Corpus** (1,768 MIBs, 20 vendor dirs) | **4.03 s** (**109.1 MB**, **1,768/1,768**) | — | 42.44 s (258.8 MB, 1,747/1,768) | **10.5×** faster, **−58% RSS**, **+21 MIBs** |
 
 ## Installation
 
