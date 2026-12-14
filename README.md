@@ -5,20 +5,20 @@
 **Pure-Rust, zero-`unsafe` SMIv1/SMIv2 MIB compiler, validator, and SARIF linter.**
 
 [![crates.io trishul-smi](https://img.shields.io/crates/v/trishul-smi?style=flat&color=E8792A&label=crates.io%20trishul-smi)](https://crates.io/crates/trishul-smi)
+[![PyPI trishul-smi-rust](https://img.shields.io/pypi/v/trishul-smi-rust?style=flat&color=E8792A&label=PyPI%20trishul-smi-rust)](https://pypi.org/project/trishul-smi-rust/)
 [![docs.rs](https://img.shields.io/docsrs/trishul-smi?style=flat&color=2563EB)](https://docs.rs/trishul-smi)
 [![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-smi-rust/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml)
 [![MSRV 1.88+](https://img.shields.io/badge/MSRV-1.88%2B-E8792A?style=flat)](Cargo.toml)
 [![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-smi-rust?style=flat&color=16A34A)](LICENSE)<br/>
 [![crates.io downloads](https://img.shields.io/crates/d/trishul-smi?style=flat&label=crates.io%20downloads&color=0EA5E9)](https://crates.io/crates/trishul-smi)
-[![PyPI trishul-smi-rust](https://img.shields.io/pypi/v/trishul-smi-rust?style=flat&color=E8792A&label=PyPI%20trishul-smi-rust)](https://pypi.org/project/trishul-smi-rust/)
-[![PyPI downloads](https://img.shields.io/pepy/dt/trishul-smi-rust?style=flat&label=PyPI%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-smi-rust)
+[![PyPI downloads](https://img.shields.io/pypi/dm/trishul-smi-rust?style=flat&label=PyPI%20downloads&color=2563EB)](https://pypistats.org/packages/trishul-smi-rust)
 [![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-smi-rust?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-smi-rust/stargazers)
 
 **21.4× faster** than libsmi · **8.25× faster** than mib-rs · **1,768/1,768** LibreNMS MIBs · **0 `unsafe`** Rust
 
 [Why trishul-smi-rust](#why-trishul-smi-rust) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Quickstart](#quickstart) · [Features](#feature-flags--capabilities) · [Docs](#documentation)
 
-<sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · <a href="https://crates.io/crates/trishul-smi">crates.io</a> · <a href="https://docs.rs/trishul-smi">docs.rs</a> · <a href="https://pypi.org/project/trishul-smi-rust/">PyPI</a> · <a href="https://pepy.tech/projects/trishul-smi-rust">PePy</a></sub>
+<sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · <a href="https://crates.io/crates/trishul-smi">crates.io</a> · <a href="https://docs.rs/trishul-smi">docs.rs</a> · <a href="https://pypi.org/project/trishul-smi-rust/">PyPI</a> · <a href="https://pypistats.org/packages/trishul-smi-rust">PyPI Stats</a></sub>
 
 </div>
 
@@ -158,9 +158,9 @@ tsmi check --fast -f json ./mibs/
 
 | Code | Meaning |
 | :---: | --- |
-| 0 | Success (or lint findings below `--fail-level`) |
-| 1 | Compilation error, lint findings meeting `--fail-level`, or validation failure |
-| 2 | CLI usage error or invocation of a disabled Cargo feature |
+| `0` | Success (or lint findings below `--fail-level`) |
+| `1` | Compilation error, lint findings meeting `--fail-level`, or validation failure |
+| `2` | CLI usage error or invocation of a disabled Cargo feature |
 
 </details>
 
