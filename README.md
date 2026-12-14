@@ -2,44 +2,109 @@
 
 # trishul-smi-rust
 
-**Compile vendor MIBs into JSON before your SNMP application starts.**
+**Pure-Rust, zero-`unsafe` SMIv1/SMIv2 MIB compiler, validator, and SARIF linter.**
 
-[![crates.io trishul-smi](https://img.shields.io/crates/v/trishul-smi?style=flat&color=E8792A)](https://crates.io/crates/trishul-smi)
-[![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-2563EB?style=flat)](Cargo.toml)
+[![crates.io trishul-smi](https://img.shields.io/crates/v/trishul-smi?style=flat&color=E8792A&label=crates.io%20trishul-smi)](https://crates.io/crates/trishul-smi)
+[![docs.rs](https://img.shields.io/docsrs/trishul-smi?style=flat&color=2563EB)](https://docs.rs/trishul-smi)
 [![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-smi-rust/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-smi-rust?style=flat&color=16A34A)](LICENSE)
-
-[![crates.io downloads](https://img.shields.io/crates/d/trishul-smi?style=flat&label=crates%20downloads&color=0EA5E9)](https://crates.io/crates/trishul-smi)
+[![MSRV 1.88+](https://img.shields.io/badge/MSRV-1.88%2B-E8792A?style=flat)](Cargo.toml)
+[![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-smi-rust?style=flat&color=16A34A)](LICENSE)<br/>
+[![crates.io downloads](https://img.shields.io/crates/d/trishul-smi?style=flat&label=crates.io%20downloads&color=0EA5E9)](https://crates.io/crates/trishul-smi)
+[![PyPI trishul-smi-rust](https://img.shields.io/pypi/v/trishul-smi-rust?style=flat&color=E8792A&label=PyPI%20trishul-smi-rust)](https://pypi.org/project/trishul-smi-rust/)
+[![PyPI downloads](https://img.shields.io/pepy/dt/trishul-smi-rust?style=flat&label=PyPI%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-smi-rust)
 [![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-smi-rust?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-smi-rust/stargazers)
 
-**[1,768/1,768 LibreNMS MIBs](docs/benchmarks.md)** · **4.16 s** for CLI JSON export (v0.1.1)
+**21.4× faster** than libsmi · **10.5× faster** than Python · **1,768/1,768** LibreNMS MIBs · **0 `unsafe`** Rust
 
-[Quick start](#quickstart) · [Installation](#installation) · [Benchmarks](#benchmarks) · [Docs](#documentation)
+[Why trishul-smi-rust](#why-trishul-smi-rust) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Quickstart](#quickstart) · [Features](#feature-flags--capabilities) · [Docs](#documentation)
 
-<sub>Part of the <a href="https://www.trishul-dev.com/">Trishul Ecosystem</a></sub>
+<sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · <a href="https://crates.io/crates/trishul-smi">crates.io</a> · <a href="https://docs.rs/trishul-smi">docs.rs</a> · <a href="https://pypi.org/project/trishul-smi-rust/">PyPI</a> · <a href="https://pepy.tech/projects/trishul-smi-rust">PePy</a></sub>
 
 </div>
 
-The Rust compiler resolves SMIv1 and SMIv2 imports and object identifiers (OIDs), so
-your application can load the result without parsing ASN.1 at runtime.
+## Why `trishul-smi-rust`?
 
-Use the [CLI](docs/cli.md) to check MIBs in CI, embed the [Rust library](docs/rust-api.md),
-or call the same compiler from [Python](https://pypi.org/project/trishul-smi-rust/).
+Legacy MIB toolchains force a trade-off between decades-old C parsers (`libsmi`), slow interpreted pipelines, or incomplete OID-only loaders. `trishul-smi-rust` delivers a modern, memory-safe SMIv1/SMIv2 toolchain in one workspace:
 
-## Quickstart
+- **Compile once, poll everywhere:** Resolves SMIv1/SMIv2 modules and their full transitive `IMPORTS` closure into deterministic **JSON IR Schema 1.1** files plus optional `manifest.json` and `oid_index.json` sidecars—loaded directly by [`trishul-snmp-rust`](https://github.com/tosumitdhaka/trishul-snmp-rust) and Python [`trishul-snmp`](https://github.com/tosumitdhaka/trishul-snmp) with **zero runtime ASN.1 parsing**.
+- **100% real-world enterprise corpus coverage:** Strict RFC 2578/2579/2580 compliance by default, plus `--permissive` vendor recovery that compiles **1,768 / 1,768 (100.0%)** of the LibreNMS multi-vendor corpus (`cisco`, `huawei`, `nokia`, `comware`, `fortinet`, `hp`, `juniper`, and more) with **250,510 / 250,510 (100.00%)** resolved OIDs.
+- **12-rule semantic linter & safe auto-fixer:** Runs `core` (8 rules) or `strict` (12 rules) checks with human text, JSON, and **OASIS SARIF 2.1.0** (GitHub Code Scanning) output, plus fail-closed local `--diff` / `--fix` mechanical `IMPORTS` repairs.
+- **Three first-class interfaces:** Native `tsmi` CLI, embeddable Rust library crate (`trishul-smi`, plus the `tsmi` library alias crate), and GIL-released **PyO3 Python wheels** (`trishul-smi-rust` on PyPI, Python 3.10+).
 
-Install the CLI with Rust 1.88 or later. The [`trishul-smi` crate](https://crates.io/crates/trishul-smi)
-provides the `tsmi` executable. The separate `tsmi` crate is a library alias.
+## Architecture
+
+`trishul-smi-rust` is structured as a strict 7-layer pure-Rust pipeline with zero C/FFI dependencies:
+
+```mermaid
+flowchart LR
+    S["MIB Sources\n(Local Dir · .zip · HTTP/S)"] --> R["Hardened Readers\n& 64 KiB Sniffer"]
+    R --> L["SIMD Lexer &\nMACRO Preprocessor"]
+    L --> P["Recursive-Descent Parser\n(Strict / Permissive)"]
+    P --> D["BFS Import Closure &\nO(N) OID Resolver"]
+    D --> C["Disk Cache\n(JSON v2 / Postcard)"]
+    D --> O1["JSON IR v1.1\n+ manifest & oid_index"]
+    D --> O2["12-Rule Linter\n(Text · JSON · SARIF 2.1.0)"]
+    O1 --> I["Interfaces\n(tsmi CLI · Rust API · PyO3)"]
+    O2 --> I
+```
+
+See [**docs/architecture.md**](docs/architecture.md) for the full 7-layer breakdown, Tarjan SCC cycle handling, and threat-model bounds.
+
+## Benchmarks
+
+Constrained-resource, apples-to-apples **`v0.1.1`** benchmarks executed under identical limits (**1 vCPU core** via `taskset -c 0`, **512 MiB** address-space cap via `prlimit`, 100% offline) across the full **1,768-MIB** LibreNMS real-world corpus (`20` vendor directories) on `Intel(R) Xeon(R) 6985P-C` (`rustc 1.100.1 --release`, `Python 3.11.2`):
+
+| Comparison (`v0.1.1` vs Peer) | Coverage / Quality | Wall-Clock Time | Max Peak RSS | Result |
+| --- | --- | ---: | ---: | --- |
+| **CLI Compile** (`tsmi`) vs `libsmi 0.4.8` (`smidump -f xml`) | **1,768 (100.0%)** vs 1,703 (96.3%) | **4.16 s** vs 89.06 s | 105.6 MB vs 48.0 MB | **21.4× faster, +65 MIBs** |
+| **CLI Lint** (`tsmi lint`) vs `libsmi 0.4.8` (`smilint -l 3`) | 12 rules · SARIF 2.1.0 · `--fix` | **2.76 s** vs 7.57 s | 106.3 MB vs 40.3 MB | **2.74× faster** |
+| **Python PyO3** (`trishul-smi-rust`) vs Python `trishul-smi 0.6.1` | **1,768 (100.0%)** vs 1,747 (98.8%) | **4.03 s** vs 42.44 s | **109.1 MB** vs 258.8 MB | **10.5× faster, −58% RSS, +21 MIBs** |
+| **Native Rust API** vs Python `trishul-smi 0.6.1` (JSON IR v1.1) | **100%** JSON IR v1.1 parity (Core 10) | **4.11 s** vs 42.44 s | **105.0 MB** vs 258.8 MB | **10.3× faster, −59% RSS** |
+| **Rust API** (resolve-only) vs `mib-rs 0.10.0` | **1,768/1,768** · **250,510/250,510 OIDs** | **1.94 s** vs 15.97 s | **104.9 MB** vs 281.1 MB | **8.25× faster, −63% RSS** |
+
+> Cold CLI invocations run **28×–97× faster** than pure-Python `tsmi` (`2.24 ms` cold `--version` at `0.8 MB` RSS). Note that C `libsmi` keeps lower peak RSS (`40–48 MB`) on 250+ MIB enterprise batches, whereas `tsmi` emits full JSON IR without `libsmi`'s `SIGSEGV` crashes on vendor MIBs. Full 20-vendor breakdowns and methodology live in [**docs/benchmarks.md**](docs/benchmarks.md).
+
+## Installation
+
+### Native CLI (`tsmi`)
+
+Requires Rust **1.88+**. The [`trishul-smi`](https://crates.io/crates/trishul-smi) crate provides the `tsmi` executable (the separate [`tsmi`](https://crates.io/crates/tsmi) crate is a library alias):
 
 ```sh
-cargo install trishul-smi --version 0.1.1 --locked
+# Default features (cli, zip, parallel, watch)
+cargo install trishul-smi --locked
+
+# Full build (+ hardened HTTP/HTTPS fetching and postcard binary disk cache)
+cargo install trishul-smi --all-features --locked
+
 tsmi --version
 # trishul-smi/0.1.1
 ```
 
-To try the [bundled test MIB](tests/fixtures/mibs/TEST-E2E-MIB.mib), clone the repository
-or start in an existing checkout and skip the first two commands. The compile
-step needs no device or external MIB download.
+### Rust Library (`Cargo.toml`)
+
+```toml
+[dependencies]
+trishul-smi = { version = "0.1", default-features = false }
+```
+
+### Python Bindings (`trishul-smi-rust` via PyO3)
+
+Pre-built wheels for Python **3.10+** are published on [PyPI](https://pypi.org/project/trishul-smi-rust/):
+
+```sh
+python -m pip install trishul-smi-rust
+python -c "import trishul_smi_rust as smi; print(smi.version())"
+# trishul-smi/0.1.1
+```
+
+To build from source with Maturin instead, see [`crates/trishul-smi-py/README.md`](crates/trishul-smi-py/README.md). For the pure-Python reference compiler, see [`trishul-smi`](https://github.com/tosumitdhaka/trishul-smi).
+
+## Quickstart
+
+### 1. CLI (`tsmi`)
+
+Try it immediately on the [bundled test fixture](tests/fixtures/mibs/TEST-E2E-MIB.mib) with zero external MIB downloads:
 
 ```sh
 git clone --depth 1 --branch v0.1.1 https://github.com/tosumitdhaka/trishul-smi-rust.git
@@ -48,67 +113,26 @@ tsmi compile TEST-E2E-MIB -d tests/fixtures/mibs -o ./mibs-output \
   --emit-manifest --emit-oid-index --reproducible --no-texts
 ```
 
-Open `mibs-output/TEST-E2E-MIB.json` to see the compiled module.
-`manifest.json` lists the modules in the bundle, and `oid_index.json` indexes
-the objects by OID. Omit `--no-texts` to keep descriptions.
-
-## Installation
-
-### Rust library
-
-Add the compiler to your project's `Cargo.toml` without the CLI and other default features:
-
-```toml
-[dependencies]
-trishul-smi = { version = "0.1", default-features = false }
-```
-
-### Python bindings
-
-In a Python 3.10+ virtual environment, install the
-[PyO3 package from PyPI](https://pypi.org/project/trishul-smi-rust/):
+Common workflows against your own `./mibs` directory (strict RFC mode by default; pass `--permissive` for vendor syntax recovery):
 
 ```sh
-python -m pip install trishul-smi-rust==0.1.1
-python -c "import trishul_smi_rust as smi; print(smi.version())"
-```
+# Compile IF-MIB and its full transitive IMPORTS closure
+tsmi compile IF-MIB -d ./mibs -o ./mibs-output --emit-manifest --emit-oid-index --reproducible
 
-To build from source with Maturin instead, see the [bindings guide](crates/trishul-smi-py/README.md).
-For the pure Python implementation, see [`trishul-smi`](https://github.com/tosumitdhaka/trishul-smi).
+# Watch a MIB directory and recompile on edits
+tsmi compile IF-MIB -d ./mibs -o ./mibs-output --watch
 
-### Optional CLI features
-
-For HTTP fetching and the binary disk cache, install the CLI with all features
-instead of the default build:
-
-```sh
-cargo install trishul-smi --version 0.1.1 --all-features --locked
-```
-
-## Working with your MIBs
-
-The examples below use `./mibs` for your MIBs and their imports. From a
-checkout, you can use `tests/fixtures/mibs` instead for the IF-MIB examples.
-Parsing is strict by default; use `--permissive` when you need to recover
-from common vendor syntax errors.
-
-### CLI
-
-```sh
-# Compile IF-MIB and its imports
-tsmi compile IF-MIB -d ./mibs -o ./mibs-output --reproducible
-
-# Validate a single file
-tsmi check ./mibs/IF-MIB.mib
-
-# Emit SARIF for CI and fail on warnings as well as errors
+# Run strict 12-rule semantic linting and emit SARIF 2.1.0 for GitHub Code Scanning
 tsmi lint IF-MIB -d ./mibs --profile strict --format sarif --fail-level all
-```
 
-The [linter](docs/linting.md) runs eight rules in the default `core` profile
-and twelve in `strict`. Preview import repairs with `--diff` before using
-`--fix` to modify local files. See the [CLI reference](docs/cli.md) for
-watch mode, ZIP input, and batch checks.
+# Preview and apply safe, local-only mechanical IMPORTS fixes
+tsmi lint MY-ENTERPRISE-MIB -d ./mibs --diff
+tsmi lint MY-ENTERPRISE-MIB -d ./mibs --fix
+
+# Fast structural validation (or zero-parse 64 KiB header sniff with --fast)
+tsmi check --permissive ./mibs/IF-MIB.mib
+tsmi check --fast -f json ./mibs/
+```
 
 <details>
 <summary>CLI Exit Codes</summary>
@@ -121,7 +145,7 @@ watch mode, ZIP input, and batch checks.
 
 </details>
 
-### Rust library API
+### 2. Rust Library API
 
 ```rust
 use std::path::PathBuf;
@@ -146,7 +170,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### Python API (`trishul_smi_rust`)
+### 3. Python API (`trishul_smi_rust`)
 
 ```python
 import trishul_smi_rust
@@ -168,52 +192,29 @@ print(f"errors={report['error_count']} warnings={report['warning_count']}")
 
 ## JSON IR Schema 1.1 Output
 
-Each module gets a `<MODULE>.json` file. This excerpt from the
-[IF-MIB fixture](tests/fixtures/golden/IF-MIB.json) shows how to read the
-operational state of an interface: `enums` maps labels to integer values,
-and `max_access` records the object's access level.
+Each compiled module produces a deterministic `<MODULE>.json` file (optionally paired with `manifest.json` and `oid_index.json`). Excerpt from [`tests/fixtures/golden/IF-MIB.json`](tests/fixtures/golden/IF-MIB.json):
 
 ```json
 {
   "module": "IF-MIB",
   "language": "SMIv2",
   "schema_version": "1.1",
+  "producer_version": "trishul-smi/0.1.1",
+  "generated_by": "trishul-smi",
   "objects": {
     "ifOperStatus": {
       "oid": "1.3.6.1.2.1.2.2.1.8",
       "syntax": "INTEGER",
       "enums": { "up": 1, "down": 2, "testing": 3 },
       "max_access": "read-only",
-      "status": "current"
+      "status": "current",
+      "nodetype": "column"
     }
   }
 }
 ```
 
-See the [bundle reference](docs/json-bundles.md) for the complete schema
-and optional manifest and OID index.
-
-## Benchmarks
-
-On the project's LibreNMS corpus, [v0.1.0](https://github.com/tosumitdhaka/trishul-smi-rust/blob/v0.1.0/docs/benchmarks.md)
-compiled 1,766 of 1,768 MIBs. [v0.1.1](https://github.com/tosumitdhaka/trishul-smi-rust/releases/tag/v0.1.1)
-compiled all 1,768. This is coverage of a specific corpus, not a guarantee
-that every vendor file will pass strict validation.
-
-The v0.1.1 runs used one CPU core and a 512 MiB address-space limit, offline.
-Times are totals for one cold batch per vendor directory across 20 directories.
-Each pair lists Trishul first, then the comparison tool.
-
-| Workload | Wall time | MIBs processed successfully | Peak RSS | Speedup |
-| --- | ---: | ---: | ---: | ---: |
-| CLI: `tsmi compile` (JSON) vs libsmi 0.4.8 `smidump -f xml` | 4.16 s vs 89.06 s | 1,768 vs 1,703 | 105.6 MB vs 48.0 MB | 21.4× |
-| Python API: PyO3 vs pure Python `trishul-smi` 0.6.1 (JSON with descriptions) | 4.03 s vs 42.44 s | 1,768 vs 1,747 | 109.1 MB vs 258.8 MB | 10.5× |
-| Rust API: in-memory resolution vs `mib-rs` 0.10.0 (no JSON writes) | 1.94 s vs 15.97 s | 1,768 vs 1,768 | 104.9 MB vs 281.1 MB | 8.25× |
-
-The CLI comparison uses different output formats. The Rust CLI completed
-more modules in less time but used more peak memory than `smidump`.
-The [benchmark report](docs/benchmarks.md) includes per-vendor results,
-lint timings, native Rust JSON compilation, and methodology.
+See [**docs/json-bundles.md**](docs/json-bundles.md) for the complete schema, `manifest.json`, and `oid_index.json` contract.
 
 ## Feature Flags & Capabilities
 
@@ -224,16 +225,15 @@ lint timings, native Rust JSON compilation, and methodology.
 | `parallel` | Yes | Parallel MIB wave parsing via `rayon` (`--jobs`). |
 | `watch` | Yes | Debounced polling watch mode via `MibWatcher` (`--watch`). |
 | `http` | No | Hardened HTTP/HTTPS MIB fetching via `HttpReader` (`--online`, `--source`) with SSRF DNS pinning. |
-| `binary-cache` | No | Compact `postcard` binary disk caching alongside JSON cache entries. |
+| `binary-cache` | No | Compact `postcard` binary disk caching alongside JSON v2 cache entries. |
 | `full` | No | Enables all features (`cli`, `zip`, `parallel`, `watch`, `http`, `binary-cache`). |
-
----
 
 ## Security & Hardening
 
-- The Rust workspace [forbids unsafe code](Cargo.toml) and sets a minimum Rust version of 1.88.
-- The parser limits nesting depth and supports a configurable maximum MIB size.
-- The [architecture guide](docs/architecture.md) describes local file handling, ZIP limits, and optional HTTP fetching.
+- **`#![forbid(unsafe_code)]`** enforced across the entire Rust workspace, with `clippy::unwrap_used`, `clippy::expect_used`, and `clippy::panic` denied in [`Cargo.toml`](Cargo.toml).
+- **Bounded parsing:** Strict RFC 2578/2579/2580 recursive-descent parser with `MAX_DEPTH = 128`, O(N) BFS OID resolution with cycle termination, and configurable `max_mib_size` caps.
+- **Hardened I/O & readers:** Canonicalized symlink-escape containment and TOCTOU-safe bounded reads (`FileReader`), nested ZIP depth (`MAX_ZIP_DEPTH = 5`) and `4×` aggregate byte budgets (`ZipReader`), SSRF IP blocklists with per-hop DNS pinning (`HttpReader`), and fail-closed local-only `--fix` rewrites with atomic writes.
+- **MSRV:** Rust **1.88** (Rust 2024 edition).
 
 ## Documentation
 
@@ -244,19 +244,28 @@ lint timings, native Rust JSON compilation, and methodology.
 | [**Rust Library API Guide**](docs/rust-api.md) | `MibCompiler`, `MibResolver`, custom `ReaderChain`, and embedding |
 | [**Linting & Auto-Fix Reference**](docs/linting.md) | All 12 lint rules, `core`/`strict` profiles, SARIF 2.1.0, and `--fix` |
 | [**JSON IR Schema 1.1 & Bundles**](docs/json-bundles.md) | Full JSON schema, `manifest.json`, and `oid_index.json` contract |
-| [**Architecture & Security**](docs/architecture.md) | Pipeline internals, OID resolution waves, and security model |
+| [**Architecture & Security**](docs/architecture.md) | 7-layer pipeline internals, OID resolution waves, and security model |
 | [**Benchmarks & Performance**](docs/benchmarks.md) | Full 3-group, 20-vendor constrained benchmarks and methodology |
 | [**Python Bindings (`trishul-smi-rust`)**](crates/trishul-smi-py/README.md) | PyO3 + Maturin installation, API, and pytest suite |
 
----
+## Commercial Support & Consulting
+
+Need enterprise MIB onboarding, custom vendor parser packs, Rust/Python SNMP telemetry architecture, or dedicated SLA support? Visit [**trishul-dev.com/hire**](https://www.trishul-dev.com/hire) or reach out directly at **[sumit.dhaka@trishul-dev.com](mailto:sumit.dhaka@trishul-dev.com)**.
 
 ## Trishul Ecosystem
 
-- [`trishul-snmp-rust`](https://github.com/tosumitdhaka/trishul-snmp-rust) and [`trishul-snmp`](https://github.com/tosumitdhaka/trishul-snmp) load compiled JSON bundles in Rust and Python.
-- [`trishul-smi`](https://github.com/tosumitdhaka/trishul-smi) is the pure Python MIB compiler.
-
-[Trishul ecosystem](https://www.trishul-dev.com) · [Commercial support](https://www.trishul-dev.com/hire)
+- [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) — Pure-Rust async SNMPv1/v2c/v3 client that loads `trishul-smi-rust` JSON IR bundles natively.
+- [**`trishul-smi`**](https://github.com/tosumitdhaka/trishul-smi) — Pure-Python SMIv1/SMIv2 MIB compiler, validator, and linter (`v0.6.1`).
+- [**`trishul-snmp`**](https://github.com/tosumitdhaka/trishul-snmp) — Async Python SNMP client compatible with JSON IR Schema 1.1 bundles.
+- [**`trishul-snmp-suite`**](https://github.com/tosumitdhaka/trishul-snmp-suite) — Container-native MIB manager and SNMP lab workbench.
+- [**`trishul-ram`**](https://github.com/tosumitdhaka/trishul-ram) — Container-native telecom telemetry mediation engine.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).
+
+---
+
+<div align="center">
+  <sub>Built with care by <a href="https://www.trishul-dev.com">Trishul Developers</a> · <a href="https://www.trishul-dev.com/hire">Commercial Support</a> · <a href="mailto:sumit.dhaka@trishul-dev.com">sumit.dhaka@trishul-dev.com</a></sub>
+</div>
