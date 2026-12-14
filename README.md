@@ -72,15 +72,16 @@ Full **1,768-MIB** LibreNMS real-world corpus (`20` vendor directories) comparin
 
 ### Python Bindings (`trishul-smi-rust` PyO3) vs Python Ecosystem
 
-Apples-to-apples Python-to-Python JSON compilation comparing the **`trishul-smi-rust 0.1.1` PyO3 wheel** against **`pysmi 2.0.1`** (`JsonCodeGen`) and pure-Python **`trishul-smi 0.6.1`** (isolated subprocesses, cold output dir, 1 warmup + 7-run median on bundled fixtures; single cold batch per vendor dir on the 1,768-MIB LibreNMS corpus):
+Apples-to-apples Python-to-Python JSON compilation comparing legacy **`pysmi 2.0.1`** (`JsonCodeGen`), pure-Python [**`trishul-smi 0.6.1`**](https://github.com/tosumitdhaka/trishul-smi), and the **`trishul-smi-rust 0.1.1` PyO3 wheel** (isolated subprocesses, 1 warmup + 5-run median on a 50-MIB / 2,500-object SMIv2 batch; single cold batch per vendor dir on the 1,768-MIB LibreNMS corpus):
 
-| Workload (JSON Compilation from Python) | PyO3 v0.1.1 (Current) | pysmi 2.0.1 | trishul-smi 0.6.1 | vs pysmi | vs Pure Python |
+| Workload (JSON Compilation from Python) | pysmi 2.0.1 | [trishul-smi 0.6.1](https://github.com/tosumitdhaka/trishul-smi) (Pure Python) | PyO3 v0.1.1 (Current) | PyO3 vs pysmi | PyO3 vs Pure Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Standard RFC Closure (6 MIBs) | **3.40 ms** | 140.3 ms | 212.5 ms | **41.2×** | **62.4×** |
-| Bundled Fixture Suite (8 MIBs) | **8.36 ms** | 158.5 ms | 497.2 ms | **19.0×** | **59.5×** |
-| LibreNMS Corpus (1,768 MIBs, 20 vendors) | **4.03 s** | — | 42.4 s | — | **10.5×** |
+| 50-MIB Cold Batch (2,500 objects) | 571 ms | 384 ms | **15.6 ms** | **36.6×** | **24.6×** |
+| 50-MIB Warm Compiler (2,500 objects) | 383 ms | 227 ms | **15.9 ms** | **24.1×** | **14.3×** |
+| 50-MIB Cached Recompile (2,500 objects) | 281 ms | 37.5 ms | **15.6 ms** | **18.0×** | **2.4×** |
+| LibreNMS Corpus (1,768 MIBs, 20 vendors) | — | 42.4 s | **4.03 s** | — | **10.5×** |
 
-*Peak RSS & coverage:* Standard RFC (`IF-MIB` + `SNMPv2-MIB`) and Bundled Fixture (`tests/fixtures/mibs`) peak RSS is **13.2 MB** for PyO3 vs 36.0 MB for `pysmi` (−63%) and 24.3–24.4 MB for pure Python. On LibreNMS, PyO3 uses **109.1 MB** vs 258.8 MB (−58% RSS) and compiles **1,768/1,768** vs 1,747/1,768 (+21 MIBs).
+*Pure-Python flagbearer & Peak RSS:* Pure-Python [**`trishul-smi 0.6.1`**](https://github.com/tosumitdhaka/trishul-smi) already outperforms `pysmi 2.0.1` by 1.5× cold, 1.7× warm, and 7.5× cached while cutting Peak RSS by 29–39% (24.1–24.4 MB vs 34.3–39.6 MB), and PyO3 accelerates it another 2.4×–24.6× at 17.0–17.1 MB Peak RSS. On the full LibreNMS corpus, PyO3 uses 109.1 MB vs 258.8 MB (−58% RSS) and compiles 1,768/1,768 vs 1,747/1,768 (+21 MIBs).
 
 ## Installation
 
