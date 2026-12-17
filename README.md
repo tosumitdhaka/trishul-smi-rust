@@ -22,6 +22,12 @@
 
 </div>
 
+## CLI demo
+
+![Trishul SMI Rust compiles IF-MIB and uses the generated JSON to decode a sample interface status.](docs/media/oid-lookup.gif)
+
+[Download the full walkthrough (MP4, 55 seconds)](docs/media/decode-an-interface.mp4?raw=true)
+
 ## Why `trishul-smi-rust`?
 
 Legacy MIB toolchains force a trade-off between decades-old C parsers (`libsmi`), slow interpreted pipelines, or incomplete OID-only loaders. `trishul-smi-rust` delivers a modern, memory-safe SMIv1/SMIv2 toolchain in one workspace:
