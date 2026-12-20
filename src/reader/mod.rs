@@ -159,10 +159,7 @@ impl MibReader for ReaderChain {
 /// # Errors
 ///
 /// Returns any I/O error encountered while reading from `reader`.
-pub fn read_bounded_bytes<R: Read>(
-    reader: R,
-    max_size: usize,
-) -> std::io::Result<Option<Vec<u8>>> {
+pub fn read_bounded_bytes<R: Read>(reader: R, max_size: usize) -> std::io::Result<Option<Vec<u8>>> {
     let limit = (max_size as u64).saturating_add(1);
     let mut buf = Vec::with_capacity(max_size.min(64 * 1024));
     reader.take(limit).read_to_end(&mut buf)?;

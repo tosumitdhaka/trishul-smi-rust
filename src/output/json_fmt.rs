@@ -513,7 +513,10 @@ fn build_constraints_json(
     if !additional.is_empty()
         && let Some(obj) = primary.as_object_mut()
     {
-        obj.insert("additional".to_owned(), serde_json::Value::Array(additional));
+        obj.insert(
+            "additional".to_owned(),
+            serde_json::Value::Array(additional),
+        );
     }
     Some(primary)
 }
@@ -986,8 +989,8 @@ mod tests {
         inline_enums.insert("down".to_owned(), 2);
 
         // Single constraint remains a flat object (Schema 1.1 parity).
-        let single = build_constraints_json(std::slice::from_ref(&size), &BTreeMap::new(), None)
-            .unwrap();
+        let single =
+            build_constraints_json(std::slice::from_ref(&size), &BTreeMap::new(), None).unwrap();
         assert_eq!(single["kind"], "size");
         assert!(single.get("additional").is_none());
 
@@ -1005,9 +1008,12 @@ mod tests {
             kind: "enum".to_owned(),
             data: serde_json::json!([["up", 1], ["down", 2]]),
         };
-        let deduped =
-            build_constraints_json(std::slice::from_ref(&enum_c), &inline_enums, Some("INTEGER"))
-                .unwrap();
+        let deduped = build_constraints_json(
+            std::slice::from_ref(&enum_c),
+            &inline_enums,
+            Some("INTEGER"),
+        )
+        .unwrap();
         assert_eq!(deduped["kind"], "enum");
         assert!(deduped.get("additional").is_none());
     }
