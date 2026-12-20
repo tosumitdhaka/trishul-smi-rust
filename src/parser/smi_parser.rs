@@ -1889,12 +1889,12 @@ END
         use crate::model::ClosureContext;
         use crate::resolver::resolve_oids;
 
-        let src = r#"
+        let src = r"
 ROOT-ARC-MIB DEFINITIONS ::= BEGIN
 myDod OBJECT IDENTIFIER ::= { iso(1) org(3) dod(6) 1 }
 myItuT OBJECT IDENTIFIER ::= { itu-t(0) 0 1 }
 END
-"#;
+";
         let module = parse_mib(src, CompileMode::Strict).expect("ROOT-ARC-MIB should parse");
         let my_dod = module.objects.get("myDod").expect("myDod object missing");
         assert_eq!(my_dod.oid_parent, None);
@@ -1921,9 +1921,9 @@ END
 
     #[test]
     fn reused_line_index_reports_accurate_parse_error_line() {
-        let src = "BAD-LINE-MIB DEFINITIONS ::= BEGIN\n\nfoo OBJECT IDENTIFIER ::= { iso }\nEND\n";
-        let err = parse_mib(src, CompileMode::Strict).expect_err("missing subid should fail");
+        let src = "BAD-LINE-MIB DEFINITIONS ::= BEGIN\n\nfoo OBJECT IDENTIFIER ::= { iso 1\nEND\n";
+        let err = parse_mib(src, CompileMode::Strict).expect_err("unclosed OID braces should fail");
         let msg = err.to_string();
-        assert!(msg.contains("line 3") || msg.contains(":3:"), "unexpected error: {msg}");
+        assert!(msg.contains("line 4") || msg.contains(":4:"), "unexpected error: {msg}");
     }
 }
