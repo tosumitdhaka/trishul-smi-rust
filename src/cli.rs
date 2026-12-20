@@ -802,13 +802,23 @@ fn run_lint(args: &LintArgs) -> u8 {
         }
 
         let mut any_written = false;
+        let mut seen_fix_modules: BTreeSet<String> = BTreeSet::new();
         for target in &target_modules {
-            let Some(module) = resolve_result.context.modules.get(target) else {
+            let resolved = resolve_result
+                .context
+                .aliases
+                .get(target)
+                .map_or(target.as_str(), String::as_str);
+            let Some(module) = resolve_result.context.modules.get(resolved) else {
                 continue;
             };
+            if !seen_fix_modules.insert(module.name.clone()) {
+                continue;
+            }
             let origin = resolve_result
                 .source_paths
-                .get(target)
+                .get(&module.name)
+                .or_else(|| resolve_result.source_paths.get(target))
                 .cloned()
                 .unwrap_or_default();
             let candidate_path = PathBuf::from(&origin);
@@ -894,6 +904,7 @@ fn run_lint(args: &LintArgs) -> u8 {
     // Load source text one target module at a time (skipping non-target transitive dependencies)
     // so byte-offset -> line/col mapping does not retain the entire closure's source files in RAM.
     let mut report = LintReport::default();
+    let mut seen_lint_modules: BTreeSet<String> = BTreeSet::new();
     for target in &target_modules {
         let resolved = resolve_result
             .context
@@ -903,6 +914,9 @@ fn run_lint(args: &LintArgs) -> u8 {
         let Some(module) = resolve_result.context.modules.get(resolved) else {
             continue;
         };
+        if !seen_lint_modules.insert(module.name.clone()) {
+            continue;
+        }
         report.modules_checked.push(module.name.clone());
         let file = resolve_result
             .source_paths
