@@ -28,7 +28,9 @@ use crate::output::{
 pub struct CompactIntArrayFormatter<'a> {
     inner: PrettyFormatter<'a>,
     in_object_key: bool,
-    current_key: String,
+    key_buf: [u8; 8],
+    key_len: usize,
+    key_overflow: bool,
     compact_next_array: bool,
     compact_depth: usize,
 }
@@ -46,7 +48,9 @@ impl CompactIntArrayFormatter<'_> {
         Self {
             inner: PrettyFormatter::with_indent(b"  "),
             in_object_key: false,
-            current_key: String::new(),
+            key_buf: [0; 8],
+            key_len: 0,
+            key_overflow: false,
             compact_next_array: false,
             compact_depth: 0,
         }
@@ -112,7 +116,8 @@ impl Formatter for CompactIntArrayFormatter<'_> {
         first: bool,
     ) -> io::Result<()> {
         self.in_object_key = true;
-        self.current_key.clear();
+        self.key_len = 0;
+        self.key_overflow = false;
         self.inner.begin_object_key(writer, first)
     }
 
@@ -122,7 +127,8 @@ impl Formatter for CompactIntArrayFormatter<'_> {
     }
 
     fn begin_object_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
-        self.compact_next_array = self.current_key == "oid_path";
+        self.compact_next_array =
+            !self.key_overflow && self.key_len == 8 && &self.key_buf == b"oid_path";
         self.inner.begin_object_value(writer)
     }
 
@@ -136,8 +142,15 @@ impl Formatter for CompactIntArrayFormatter<'_> {
         writer: &mut W,
         fragment: &str,
     ) -> io::Result<()> {
-        if self.in_object_key {
-            self.current_key.push_str(fragment);
+        if self.in_object_key && !self.key_overflow {
+            let frag = fragment.as_bytes();
+            let remaining = self.key_buf.len() - self.key_len;
+            if frag.len() > remaining {
+                self.key_overflow = true;
+            } else {
+                self.key_buf[self.key_len..self.key_len + frag.len()].copy_from_slice(frag);
+                self.key_len += frag.len();
+            }
         }
         self.inner.write_string_fragment(writer, fragment)
     }
@@ -485,13 +498,24 @@ fn build_constraints_json(
     inline_enums: &BTreeMap<String, i64>,
     syntax_or_base: Option<&str>,
 ) -> Option<serde_json::Value> {
-    if let Some(first) = constraints.first() {
-        Some(constraint_to_json(first))
-    } else if !inline_enums.is_empty() {
-        Some(enums_to_constraint_json(inline_enums, syntax_or_base))
-    } else {
-        None
+    let mut all: Vec<serde_json::Value> = constraints.iter().map(constraint_to_json).collect();
+    if !inline_enums.is_empty()
+        && !constraints
+            .iter()
+            .any(|c| c.kind == "enum" || c.kind == "bits")
+    {
+        all.push(enums_to_constraint_json(inline_enums, syntax_or_base));
     }
+
+    let mut iter = all.into_iter();
+    let mut primary = iter.next()?;
+    let additional: Vec<serde_json::Value> = iter.collect();
+    if !additional.is_empty()
+        && let Some(obj) = primary.as_object_mut()
+    {
+        obj.insert("additional".to_owned(), serde_json::Value::Array(additional));
+    }
+    Some(primary)
 }
 
 fn resolve_member_ref(
@@ -943,6 +967,73 @@ mod tests {
                     && source.kind() == io::ErrorKind::BrokenPipe
             ),
             "expected TrishulError::Writer(BrokenPipe), got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn build_constraints_json_preserves_secondary_and_inline_enums() {
+        let size = Constraint {
+            kind: "size".to_owned(),
+            data: serde_json::json!([1, 16]),
+        };
+        let range = Constraint {
+            kind: "range".to_owned(),
+            data: serde_json::json!([[0, 10]]),
+        };
+        let mut inline_enums = BTreeMap::new();
+        inline_enums.insert("up".to_owned(), 1);
+        inline_enums.insert("down".to_owned(), 2);
+
+        // Single constraint remains a flat object (Schema 1.1 parity).
+        let single = build_constraints_json(std::slice::from_ref(&size), &BTreeMap::new(), None)
+            .unwrap();
+        assert_eq!(single["kind"], "size");
+        assert!(single.get("additional").is_none());
+
+        // Secondary constraints and inline enums are preserved under "additional".
+        let combined =
+            build_constraints_json(&[size, range], &inline_enums, Some("INTEGER")).unwrap();
+        assert_eq!(combined["kind"], "size");
+        let additional = combined["additional"].as_array().unwrap();
+        assert_eq!(additional.len(), 2);
+        assert_eq!(additional[0]["kind"], "range");
+        assert_eq!(additional[1]["kind"], "enum");
+
+        // An existing enum constraint is not duplicated from inline_enums.
+        let enum_c = Constraint {
+            kind: "enum".to_owned(),
+            data: serde_json::json!([["up", 1], ["down", 2]]),
+        };
+        let deduped =
+            build_constraints_json(std::slice::from_ref(&enum_c), &inline_enums, Some("INTEGER"))
+                .unwrap();
+        assert_eq!(deduped["kind"], "enum");
+        assert!(deduped.get("additional").is_none());
+    }
+
+    #[test]
+    fn compact_oid_path_formatter_handles_long_and_prefix_keys() {
+        #[derive(Serialize)]
+        struct Sample {
+            oid_path: Vec<u32>,
+            oid_path_extra: Vec<u32>,
+            oid_: Vec<u32>,
+        }
+        let sample = Sample {
+            oid_path: vec![1, 3, 6],
+            oid_path_extra: vec![1, 2],
+            oid_: vec![3, 4],
+        };
+        let bytes = to_pretty_compact_json_bytes("TEST", &sample).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"oid_path\": [1, 3, 6]"), "got:\n{text}");
+        assert!(
+            text.contains("\"oid_path_extra\": [\n"),
+            "long key should stay pretty-printed, got:\n{text}"
+        );
+        assert!(
+            text.contains("\"oid_\": [\n"),
+            "prefix key should stay pretty-printed, got:\n{text}"
         );
     }
 }
