@@ -1038,4 +1038,58 @@ mod tests {
             "prefix key should stay pretty-printed, got:\n{text}"
         );
     }
+
+    #[test]
+    fn compact_oid_path_formatter_handles_fragmented_keys() {
+        let mut fmt = CompactIntArrayFormatter::new();
+        let mut out = Vec::new();
+        fmt.begin_object(&mut out).unwrap();
+
+        // Fragmented "oid_" + "path" should compact the array to a single line.
+        fmt.begin_object_key(&mut out, true).unwrap();
+        fmt.begin_string(&mut out).unwrap();
+        fmt.write_string_fragment(&mut out, "oid_").unwrap();
+        fmt.write_string_fragment(&mut out, "path").unwrap();
+        fmt.end_string(&mut out).unwrap();
+        fmt.end_object_key(&mut out).unwrap();
+        fmt.begin_object_value(&mut out).unwrap();
+        fmt.begin_array(&mut out).unwrap();
+        fmt.begin_array_value(&mut out, true).unwrap();
+        fmt.write_u32(&mut out, 1).unwrap();
+        fmt.end_array_value(&mut out).unwrap();
+        fmt.begin_array_value(&mut out, false).unwrap();
+        fmt.write_u32(&mut out, 3).unwrap();
+        fmt.end_array_value(&mut out).unwrap();
+        fmt.begin_array_value(&mut out, false).unwrap();
+        fmt.write_u32(&mut out, 6).unwrap();
+        fmt.end_array_value(&mut out).unwrap();
+        fmt.end_array(&mut out).unwrap();
+        fmt.end_object_value(&mut out).unwrap();
+
+        // Fragmented "oid_" + "path_extra" overflows the 8-byte buffer and stays pretty-printed.
+        fmt.begin_object_key(&mut out, false).unwrap();
+        fmt.begin_string(&mut out).unwrap();
+        fmt.write_string_fragment(&mut out, "oid_").unwrap();
+        fmt.write_string_fragment(&mut out, "path_extra").unwrap();
+        fmt.end_string(&mut out).unwrap();
+        fmt.end_object_key(&mut out).unwrap();
+        fmt.begin_object_value(&mut out).unwrap();
+        fmt.begin_array(&mut out).unwrap();
+        fmt.begin_array_value(&mut out, true).unwrap();
+        fmt.write_u32(&mut out, 1).unwrap();
+        fmt.end_array_value(&mut out).unwrap();
+        fmt.begin_array_value(&mut out, false).unwrap();
+        fmt.write_u32(&mut out, 2).unwrap();
+        fmt.end_array_value(&mut out).unwrap();
+        fmt.end_array(&mut out).unwrap();
+        fmt.end_object_value(&mut out).unwrap();
+
+        fmt.end_object(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\"oid_path\": [1, 3, 6]"), "got:\n{text}");
+        assert!(
+            text.contains("\"oid_path_extra\": [\n"),
+            "fragmented overflow key should stay pretty-printed, got:\n{text}"
+        );
+    }
 }

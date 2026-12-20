@@ -921,6 +921,7 @@ fn run_lint(args: &LintArgs) -> u8 {
         let file = resolve_result
             .source_paths
             .get(&module.name)
+            .or_else(|| resolve_result.source_paths.get(target))
             .map(String::as_str);
         let source_text = file.and_then(|origin| {
             let p = Path::new(origin);
