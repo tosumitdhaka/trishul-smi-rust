@@ -1682,7 +1682,7 @@ fn scan_header_tokens(src: &str) -> Vec<SourceToken<'_>> {
                         check -= 1;
                     }
                     i += 1;
-                    if backslashes % 2 == 0 {
+                    if backslashes.is_multiple_of(2) {
                         break;
                     }
                     continue;
