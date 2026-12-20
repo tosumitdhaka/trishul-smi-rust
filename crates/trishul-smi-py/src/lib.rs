@@ -1,6 +1,8 @@
 //! PyO3 Python bindings for `trishul-smi`, the pure-Rust SMIv1/SMIv2 MIB
 //! compiler, validator, and linter.
 
+use std::collections::BTreeSet;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -253,6 +255,7 @@ fn lint_modules<'py>(
 
             // Stream source text one target module at a time, skipping transitive dependencies.
             let mut report = LintReport::default();
+            let mut seen_modules: BTreeSet<String> = BTreeSet::new();
             for target in &mib_names {
                 let resolved = resolution
                     .context
@@ -262,6 +265,9 @@ fn lint_modules<'py>(
                 let Some(module) = resolution.context.modules.get(resolved) else {
                     continue;
                 };
+                if !seen_modules.insert(module.name.clone()) {
+                    continue;
+                }
                 report.modules_checked.push(module.name.clone());
                 let file = resolution
                     .source_paths
@@ -269,11 +275,13 @@ fn lint_modules<'py>(
                     .map(String::as_str);
                 let source_text = file.and_then(|origin| {
                     let p = Path::new(origin);
-                    if p.is_file() {
-                        std::fs::read_to_string(p).ok()
-                    } else {
-                        None
+                    if !p.is_file() {
+                        return None;
                     }
+                    let f = File::open(p).ok()?;
+                    let bytes =
+                        trishul_smi::reader::read_bounded_bytes(f, config.max_mib_size).ok()??;
+                    Some(trishul_smi::parser::lexer::decode_bytes_lossy(&bytes).into_owned())
                 });
                 let diags = lint_module(
                     module,

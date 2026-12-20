@@ -47,7 +47,7 @@ Every compiled MIB module is emitted as a pretty-printed UTF-8 JSON file (2-spac
 | `augments` | `string \| null` | Always | `AUGMENTS` target row name, or `null`. |
 | `oid` | `string` | Omitted if unresolved | Dotted-decimal OID string derived strictly from `oid_path` (e.g., `"1.3.6.1.2.1.2.2.1.1"`). |
 | `nodetype` | `string` | Omitted if non-node | Structural role: `"scalar"`, `"table"`, `"row"`, or `"column"` for `OBJECT-TYPE`; `"notification"` for `NOTIFICATION-TYPE` and `TRAP-TYPE`. |
-| `constraints` | `object` | Omitted if none | `{"kind": "size"\|"range"\|"subtype"\|"enum"\|"bits", "data": ...}`. Single-bound `size`/`range` entries (e.g., `16`) are normalized to `[16, 16]` pairs. |
+| `constraints` | `object` | Omitted if none | `{"kind": "size"\|"range"\|"subtype"\|"enum"\|"bits", "data": ...}`. Single-bound `size`/`range` entries (e.g., `16`) are normalized to `[16, 16]` pairs. When multiple constraints or a non-enum constraint plus inline `enum`/`bits` values are present, secondary entries are preserved under an optional `"additional": [...]` array. |
 | `enums` | `object` (`label -> i64`) | Omitted if none | Named integer or `BITS` map. For `OBJECT-TYPE`, resolved automatically across local and imported `TEXTUAL-CONVENTION` / type-assignment chains with cycle protection. |
 | `units` | `string` | Omitted if none | `UNITS` clause string. |
 | `members` | `MemberRef[]` | Omitted if empty | `[{"module": "...", "object": "..."}]` for `OBJECT-GROUP`, `NOTIFICATION-GROUP`, and `NOTIFICATION-TYPE` `OBJECTS`. |

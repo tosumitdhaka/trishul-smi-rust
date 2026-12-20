@@ -155,7 +155,11 @@ impl MibReader for ReaderChain {
 }
 
 /// Reads at most `max_size + 1` bytes from `reader`, returning `Ok(None)` if `max_size` is exceeded.
-pub(crate) fn read_bounded_bytes<R: Read>(
+///
+/// # Errors
+///
+/// Returns any I/O error encountered while reading from `reader`.
+pub fn read_bounded_bytes<R: Read>(
     reader: R,
     max_size: usize,
 ) -> std::io::Result<Option<Vec<u8>>> {
