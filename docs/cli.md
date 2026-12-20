@@ -10,7 +10,7 @@ tsmi [OPTIONS] <COMMAND>
 
 | Flag / Command | Description |
 | --- | --- |
-| `-V`, `--version` | Print producer version string (e.g., `trishul-smi/0.1.0`) and exit `0`. |
+| `-V`, `--version` | Print producer version string (e.g., `trishul-smi/0.1.1`) and exit `0`. |
 | `tsmi version` | Subcommand equivalent of `--version` (uses a zero-overhead fast path before Clap parsing). |
 | `-h`, `--help` | Print help information and exit `0`. Running `tsmi` with no arguments prints help and exits `2`. |
 
@@ -61,7 +61,7 @@ Prints the producer version string (`trishul-smi/<VERSION>`) and exits `0`.
 
 ```bash
 tsmi version
-# trishul-smi/0.1.0
+# trishul-smi/0.1.1
 ```
 
 ---
