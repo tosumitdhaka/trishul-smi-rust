@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Case-insensitive `ZipReader` matching (`#15`)**: Match declared module names in ZIP header scans and filenames/extensions in `matches_mib_filename` ASCII case-insensitively (matching `FileReader`), with a UTF-8 char-boundary guard.
 - **Secondary constraints and inline enums in JSON output (`#17`)**: `build_constraints_json` now preserves secondary constraints and non-redundant inline `enum`/`bits` definitions under an `"additional"` array on the Schema 1.1 `constraints` object instead of silently dropping them. Single-constraint output remains unchanged for golden parity.
 - **Duplicate module overwrite warning (`#23`)**: `MibCompiler::compile_files` now records a warning when a later input file overrides an earlier file declaring the same module name.
-- **Escaped quotes in `scan_header_tokens` (`#23`)**: Match `Lexer::scan_string`'s odd/even preceding-backslash rule when scanning quoted strings in module headers.
+- **Escaped quotes in `scan_header_tokens` (`#23`)**: Use an O(N) forward escape skip (`\"`, `\\`, etc.) when scanning quoted strings in module headers.
 
 ### Changed
 - **Eliminate duplicate `LineIndex` build (`#19`, partial)**: Added `Lexer::into_line_index` and reused it in `parse_mib_with_options` whenever `strip_macros` returns `Cow::Borrowed` (no `MACRO` keyword).
@@ -28,8 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`#22`**: Compact AST `#[repr(u8)]` / typed `Constraint`, smaller/streaming `Token`, and persistent PyO3 `#[pyclass] Compiler`.
 
 ### Verification (rustc 1.100.1)
-- `cargo test --workspace`: 148 passed, 0 failed (baseline PR #24 run; re-run pending for 3 review-followup unit tests)
-- `cargo clippy --workspace --all-targets -- -D warnings`: 0 errors, 0 warnings (baseline PR #24 run)
+- `cargo test --workspace`: 151 passed, 0 failed (verified in GitHub Actions across Linux, macOS, and Windows)
+- `cargo clippy --workspace --all-targets -- -D warnings`: 0 errors, 0 warnings (verified in GitHub Actions)
 
 ### Criterion A/B Benchmarks (benches/smi_bench.rs, release, main vs PR medians)
 

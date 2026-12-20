@@ -1947,9 +1947,6 @@ END
         );
         let err = parse_mib(src, CompileMode::Strict).expect_err("unclosed OID braces should fail");
         let msg = err.to_string();
-        assert!(
-            msg.contains("line 9") || msg.contains(":9:"),
-            "unexpected error: {msg}"
-        );
+        assert!(msg.contains("line 9") || msg.contains(":9:"), "unexpected error: {msg}");
     }
 }

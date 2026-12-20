@@ -178,7 +178,7 @@ Direct apples-to-apples JSON IR Schema 1.1 comparison across native Rust (`trish
 
 ## Unreleased Microbenchmarks (PR #24 — Criterion A/B)
 
-Release-mode Criterion A/B medians (`benches/smi_bench.rs`) comparing `main` (pre-change) against PR #24 (`fix/audit-bugs-and-perf-11-23`). Baseline PR #24 verification (`rustc 1.100.1`): `cargo test --workspace` 148 passed, 0 failed; `cargo clippy --workspace --all-targets -- -D warnings` 0 errors, 0 warnings (re-run pending for 3 review-followup unit tests).
+Release-mode Criterion A/B medians (`benches/smi_bench.rs`) comparing `main` (pre-change) against PR #24 (`fix/audit-bugs-and-perf-11-23`). PR #24 CI verification: `cargo test --workspace` 151 passed, 0 failed across Linux, macOS, and Windows; `cargo clippy --workspace --all-targets -- -D warnings` 0 errors, 0 warnings.
 
 | Benchmark | Pre-change (main) | Post-change (PR #24) | Speedup |
 | --- | ---: | ---: | ---: |
