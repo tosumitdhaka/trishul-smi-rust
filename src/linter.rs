@@ -1669,13 +1669,23 @@ fn scan_header_tokens(src: &str) -> Vec<SourceToken<'_>> {
             }
             continue;
         }
-        // Quoted string.
+        // Quoted string (respecting odd-length backslash escapes before `"`).
         if b == b'"' {
-            i += 1;
+            let body_start = i + 1;
+            i = body_start;
             while i < len {
                 if bytes[i] == b'"' {
+                    let mut backslashes = 0usize;
+                    let mut check = i;
+                    while check > body_start && bytes[check - 1] == b'\\' {
+                        backslashes += 1;
+                        check -= 1;
+                    }
                     i += 1;
-                    break;
+                    if backslashes % 2 == 0 {
+                        break;
+                    }
+                    continue;
                 }
                 i += 1;
             }
@@ -2556,4 +2566,33 @@ pub fn read_local_fix_source(path: &Path) -> Result<FixSource, TrishulError> {
         is_local_file: true,
         origin: path.display().to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scan_header_tokens;
+
+    #[test]
+    fn scan_header_tokens_handles_escaped_quotes() {
+        let src = r#"
+ESC-MIB DEFINITIONS ::= BEGIN
+-- "comment with \"quote\""
+DESCRIPTION "hello \"world\""
+IMPORTS
+    OBJECT-TYPE FROM SNMPv2-SMI;
+END
+"#;
+        let tokens = scan_header_tokens(src);
+        let texts: Vec<&str> = tokens.iter().map(|t| t.text).collect();
+        assert!(texts.contains(&"IMPORTS"), "got tokens: {texts:?}");
+        assert!(texts.contains(&"OBJECT-TYPE"), "got tokens: {texts:?}");
+        assert!(texts.contains(&"SNMPv2-SMI"), "got tokens: {texts:?}");
+
+        let trailing_bs = r#"A "path\\" B"#;
+        let texts2: Vec<&str> = scan_header_tokens(trailing_bs)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(texts2, vec!["A", "B"]);
+    }
 }
