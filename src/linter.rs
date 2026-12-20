@@ -2617,11 +2617,7 @@ END
         assert_eq!(tokens, vec!["B"]);
 
         // Unterminated strings at EOF terminate cleanly without panic or out-of-bounds.
-        for eof_case in [
-            r#"A "unterminated"#,
-            r#"A "trailing-bs\"#,
-            r#"A "end-bs\\"#,
-        ] {
+        for eof_case in [r#"A "unterminated"#, r#"A "trailing-bs\"#, r#"A "end-bs\\"#] {
             let tokens: Vec<&str> = scan_header_tokens(eof_case)
                 .into_iter()
                 .map(|t| t.text)
