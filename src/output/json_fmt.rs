@@ -910,6 +910,7 @@ mod tests {
 
     #[test]
     fn compact_oid_path_formatter_single_line() {
+        #[allow(clippy::struct_field_names)]
         #[derive(Serialize)]
         struct Sample {
             oid_path: Vec<u32>,
@@ -1014,6 +1015,7 @@ mod tests {
     #[test]
     fn compact_oid_path_formatter_handles_long_and_prefix_keys() {
         #[derive(Serialize)]
+        #[allow(clippy::struct_field_names)]
         struct Sample {
             oid_path: Vec<u32>,
             oid_path_extra: Vec<u32>,
