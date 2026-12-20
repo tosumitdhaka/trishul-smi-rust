@@ -1924,7 +1924,10 @@ END
         let src = "BAD-LINE-MIB DEFINITIONS ::= BEGIN\n\nfoo OBJECT IDENTIFIER ::= { iso 1\nEND\n";
         let err = parse_mib(src, CompileMode::Strict).expect_err("unclosed OID braces should fail");
         let msg = err.to_string();
-        assert!(msg.contains("line 4") || msg.contains(":4:"), "unexpected error: {msg}");
+        assert!(
+            msg.contains("line 4") || msg.contains(":4:"),
+            "unexpected error: {msg}"
+        );
     }
 
     #[test]
@@ -1947,6 +1950,9 @@ END
         );
         let err = parse_mib(src, CompileMode::Strict).expect_err("unclosed OID braces should fail");
         let msg = err.to_string();
-        assert!(msg.contains("line 9") || msg.contains(":9:"), "unexpected error: {msg}");
+        assert!(
+            msg.contains("line 9") || msg.contains(":9:"),
+            "unexpected error: {msg}"
+        );
     }
 }
