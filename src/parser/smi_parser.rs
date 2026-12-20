@@ -49,7 +49,11 @@ pub(crate) fn parse_mib_with_options(
     let src_bytes = stripped.cleaned.as_bytes();
     let mut lexer = Lexer::new(src_bytes);
     let tokens = lexer.tokenize()?;
-    let line_index = LineIndex::new(source.as_bytes());
+    let line_index = if matches!(stripped.cleaned, std::borrow::Cow::Borrowed(_)) {
+        lexer.into_line_index()
+    } else {
+        LineIndex::new(source.as_bytes())
+    };
 
     let mut parser = Parser {
         src: source.as_bytes(),
@@ -1681,11 +1685,9 @@ impl<'a> Parser<'a> {
                             let (_, subid) = p.expect_u32()?;
                             p.expect_kind(TokenKind::RParen, ")")?;
                             if first && oid_parent.is_none() && oid_subids.is_empty() {
-                                oid_parent = Some(ident.clone());
                                 p.module.referenced_symbols.insert(ident);
-                            } else {
-                                oid_subids.push(subid);
                             }
+                            oid_subids.push(subid);
                         } else if first && oid_parent.is_none() && oid_subids.is_empty() {
                             oid_parent = Some(ident.clone());
                             p.module.referenced_symbols.insert(ident);
@@ -1880,5 +1882,48 @@ END
             json_from_full, json_from_elided,
             "skip_texts=true must produce byte-for-byte identical --no-texts JSON output"
         );
+    }
+
+    #[test]
+    fn parses_named_number_oid_root_and_resolves() {
+        use crate::model::ClosureContext;
+        use crate::resolver::resolve_oids;
+
+        let src = r#"
+ROOT-ARC-MIB DEFINITIONS ::= BEGIN
+myDod OBJECT IDENTIFIER ::= { iso(1) org(3) dod(6) 1 }
+myItuT OBJECT IDENTIFIER ::= { itu-t(0) 0 1 }
+END
+"#;
+        let module = parse_mib(src, CompileMode::Strict).expect("ROOT-ARC-MIB should parse");
+        let my_dod = module.objects.get("myDod").expect("myDod object missing");
+        assert_eq!(my_dod.oid_parent, None);
+        assert_eq!(my_dod.oid_subids, vec![1, 3, 6, 1]);
+
+        let my_itut = module.objects.get("myItuT").expect("myItuT object missing");
+        assert_eq!(my_itut.oid_parent, None);
+        assert_eq!(my_itut.oid_subids, vec![0, 0, 1]);
+
+        let mut ctx = ClosureContext::default();
+        ctx.modules.insert(module.name.clone(), module);
+        resolve_oids(&mut ctx);
+
+        let resolved = ctx.modules.get("ROOT-ARC-MIB").expect("module missing");
+        assert_eq!(
+            resolved.objects.get("myDod").expect("myDod").oid_path,
+            vec![1, 3, 6, 1]
+        );
+        assert_eq!(
+            resolved.objects.get("myItuT").expect("myItuT").oid_path,
+            vec![0, 0, 1]
+        );
+    }
+
+    #[test]
+    fn reused_line_index_reports_accurate_parse_error_line() {
+        let src = "BAD-LINE-MIB DEFINITIONS ::= BEGIN\n\nfoo OBJECT IDENTIFIER ::= { iso }\nEND\n";
+        let err = parse_mib(src, CompileMode::Strict).expect_err("missing subid should fail");
+        let msg = err.to_string();
+        assert!(msg.contains("line 3") || msg.contains(":3:"), "unexpected error: {msg}");
     }
 }
