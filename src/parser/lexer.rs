@@ -596,6 +596,12 @@ impl<'a> Lexer<'a> {
         &self.line_index
     }
 
+    /// Consumes the lexer and returns its precomputed [`LineIndex`].
+    #[must_use]
+    pub fn into_line_index(self) -> LineIndex {
+        self.line_index
+    }
+
     /// Tokenizes the entire remaining input into a `Vec<Token<'a>>`.
     ///
     /// # Errors
