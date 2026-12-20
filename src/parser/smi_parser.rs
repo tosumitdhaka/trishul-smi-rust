@@ -1926,4 +1926,30 @@ END
         let msg = err.to_string();
         assert!(msg.contains("line 4") || msg.contains(":4:"), "unexpected error: {msg}");
     }
+
+    #[test]
+    fn owned_strip_macros_reports_accurate_parse_error_line() {
+        let src = "\
+MACRO-LINE-MIB DEFINITIONS ::= BEGIN
+MY-MACRO MACRO ::=
+BEGIN
+    TYPE NOTATION ::= empty
+    VALUE NOTATION ::= value(VALUE INTEGER)
+END
+
+foo OBJECT IDENTIFIER ::= { iso 1
+END
+";
+        let stripped = strip_macros(src);
+        assert!(
+            matches!(stripped.cleaned, std::borrow::Cow::Owned(_)),
+            "expected strip_macros to return Cow::Owned when MACRO is present"
+        );
+        let err = parse_mib(src, CompileMode::Strict).expect_err("unclosed OID braces should fail");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("line 9") || msg.contains(":9:"),
+            "unexpected error: {msg}"
+        );
+    }
 }
