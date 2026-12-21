@@ -193,7 +193,8 @@ impl ZipReader {
                     false
                 } else {
                     let head_text = decode_bytes_lossy(&head);
-                    extract_declared_module_name(&head_text).as_deref() == Some(mib_name)
+                    extract_declared_module_name(&head_text)
+                        .is_some_and(|declared| declared.eq_ignore_ascii_case(mib_name))
                 }
             };
 
@@ -352,10 +353,14 @@ fn build_zip_fetched_mib(bytes: &[u8], origin: String) -> FetchedMib {
 }
 
 fn matches_mib_filename(basename: &str, mib_name: &str) -> bool {
-    let Some(suffix) = basename.strip_prefix(mib_name) else {
+    if basename.len() < mib_name.len() || !basename.is_char_boundary(mib_name.len()) {
         return false;
-    };
-    MIB_EXTENSIONS.contains(&suffix)
+    }
+    let (prefix, suffix) = basename.split_at(mib_name.len());
+    prefix.eq_ignore_ascii_case(mib_name)
+        && MIB_EXTENSIONS
+            .iter()
+            .any(|ext| suffix.eq_ignore_ascii_case(ext))
 }
 
 fn ends_with_ascii_zip(name: &str) -> bool {
@@ -365,4 +370,19 @@ fn ends_with_ascii_zip(name: &str) -> bool {
 fn has_windows_drive_prefix(name: &str) -> bool {
     let bytes = name.as_bytes();
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_mib_filename;
+
+    #[test]
+    fn matches_mib_filename_is_case_insensitive_and_utf8_safe() {
+        assert!(matches_mib_filename("if-mib.txt", "IF-MIB"));
+        assert!(matches_mib_filename("IF-MIB.MIB", "if-mib"));
+        assert!(matches_mib_filename("If-Mib.My", "IF-MIB"));
+        assert!(matches_mib_filename("if-mib", "IF-MIB"));
+        assert!(!matches_mib_filename("if-mib.bak", "IF-MIB"));
+        assert!(!matches_mib_filename("ééé.mib", "IF-MIB"));
+    }
 }

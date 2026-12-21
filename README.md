@@ -272,6 +272,7 @@ See [**docs/json-bundles.md**](docs/json-bundles.md) for the complete schema, `m
 | [**Architecture & Security**](docs/architecture.md) | 7-layer pipeline internals, OID resolution waves, and security model |
 | [**Benchmarks & Performance**](docs/benchmarks.md) | Full 3-group, 20-vendor constrained benchmarks and methodology |
 | [**Python Bindings (`trishul-smi-rust`)**](crates/trishul-smi-py/README.md) | PyO3 + Maturin installation, API, and pytest suite |
+| [**Changelog**](CHANGELOG.md) | Release history, fixes, and Criterion A/B benchmark summaries |
 
 ## Commercial Support & Consulting
 

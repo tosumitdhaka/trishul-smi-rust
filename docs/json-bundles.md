@@ -17,7 +17,7 @@ Every compiled MIB module is emitted as a pretty-printed UTF-8 JSON file (2-spac
 | `module` | `string` | Yes | Declared MIB module name from `<Name> DEFINITIONS ::= BEGIN`. |
 | `language` | `"SMIv1" \| "SMIv2"` | Yes | Auto-detected SMI specification dialect. |
 | `schema_version` | `"1.1"` | Yes | Constant `JSON_IR_SCHEMA_VERSION = "1.1"`. |
-| `producer_version` | `string` | Yes | Producer version string (e.g., `"trishul-smi/0.1.0"`). |
+| `producer_version` | `string` | Yes | Producer version string (e.g., `"trishul-smi/0.1.1"`). |
 | `generated_by` | `"trishul-smi"` | Yes | Constant `GENERATED_BY = "trishul-smi"` required by `trishul-snmp-rust`. |
 | `generated_at` | `string` | Yes | UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`), or `"1970-01-01T00:00:00Z"` when `--reproducible` is set. |
 | `imports` | `object` (`module -> string[]`) | Yes | Sorted map of imported module names to sorted, deduplicated symbol lists (non-null `{}` when empty). |
@@ -47,7 +47,7 @@ Every compiled MIB module is emitted as a pretty-printed UTF-8 JSON file (2-spac
 | `augments` | `string \| null` | Always | `AUGMENTS` target row name, or `null`. |
 | `oid` | `string` | Omitted if unresolved | Dotted-decimal OID string derived strictly from `oid_path` (e.g., `"1.3.6.1.2.1.2.2.1.1"`). |
 | `nodetype` | `string` | Omitted if non-node | Structural role: `"scalar"`, `"table"`, `"row"`, or `"column"` for `OBJECT-TYPE`; `"notification"` for `NOTIFICATION-TYPE` and `TRAP-TYPE`. |
-| `constraints` | `object` | Omitted if none | `{"kind": "size"\|"range"\|"subtype"\|"enum"\|"bits", "data": ...}`. Single-bound `size`/`range` entries (e.g., `16`) are normalized to `[16, 16]` pairs. |
+| `constraints` | `object` | Omitted if none | `{"kind": "size"\|"range"\|"subtype"\|"enum"\|"bits", "data": ...}`. Single-bound `size`/`range` entries (e.g., `16`) are normalized to `[16, 16]` pairs. When multiple constraints or a non-enum constraint plus inline `enum`/`bits` values are present, secondary entries are preserved under an optional `"additional": [...]` array. |
 | `enums` | `object` (`label -> i64`) | Omitted if none | Named integer or `BITS` map. For `OBJECT-TYPE`, resolved automatically across local and imported `TEXTUAL-CONVENTION` / type-assignment chains with cycle protection. |
 | `units` | `string` | Omitted if none | `UNITS` clause string. |
 | `members` | `MemberRef[]` | Omitted if empty | `[{"module": "...", "object": "..."}]` for `OBJECT-GROUP`, `NOTIFICATION-GROUP`, and `NOTIFICATION-TYPE` `OBJECTS`. |
@@ -110,7 +110,7 @@ Every compiled MIB module is emitted as a pretty-printed UTF-8 JSON file (2-spac
   "module": "DEMO-MIB",
   "language": "SMIv2",
   "schema_version": "1.1",
-  "producer_version": "trishul-smi/0.1.0",
+  "producer_version": "trishul-smi/0.1.1",
   "generated_by": "trishul-smi",
   "generated_at": "1970-01-01T00:00:00Z",
   "imports": {
@@ -157,7 +157,7 @@ Inventory of all modules emitted in the bundle, sorted deterministically by `(mo
 ```json
 {
   "schema_version": "1.1",
-  "producer_version": "trishul-smi/0.1.0",
+  "producer_version": "trishul-smi/0.1.1",
   "generated_by": "trishul-smi",
   "generated_at": "1970-01-01T00:00:00Z",
   "modules": [
@@ -188,7 +188,7 @@ Flat OID lookup accelerator mapping dotted-decimal OIDs to owning module metadat
 ```json
 {
   "schema_version": "1.1",
-  "producer_version": "trishul-smi/0.1.0",
+  "producer_version": "trishul-smi/0.1.1",
   "generated_by": "trishul-smi",
   "generated_at": "1970-01-01T00:00:00Z",
   "oids": {

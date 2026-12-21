@@ -151,11 +151,20 @@ impl MibCompiler {
         let mut preloaded: BTreeMap<String, FetchedMib> = BTreeMap::new();
         let mut root_names: Vec<String> = Vec::new();
         let mut early_failures: Vec<CompileResult> = Vec::new();
+        let mut duplicate_warnings: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
         for path in paths {
             match self.read_local_file(path) {
                 Ok((declared_name, fetched)) => {
-                    if !preloaded.contains_key(&declared_name) {
+                    if let Some(prev) = preloaded.get(&declared_name) {
+                        duplicate_warnings
+                            .entry(declared_name.clone())
+                            .or_default()
+                            .push(format!(
+                                "duplicate module '{declared_name}': '{}' overrides '{}'",
+                                fetched.origin, prev.origin
+                            ));
+                    } else {
                         root_names.push(declared_name.clone());
                     }
                     preloaded.insert(declared_name, fetched);
@@ -190,6 +199,16 @@ impl MibCompiler {
             let root_refs: Vec<&str> = root_names.iter().map(String::as_str).collect();
             self.compile_with_reader(&combined, &root_refs)?
         };
+
+        if !duplicate_warnings.is_empty() {
+            for res in &mut results {
+                if let Some(warns) = duplicate_warnings.remove(&res.name) {
+                    res.warnings.extend(warns);
+                    res.warnings.sort();
+                    res.warnings.dedup();
+                }
+            }
+        }
 
         results.extend(early_failures);
         Ok(results)
@@ -482,5 +501,45 @@ impl MibCompiler {
         }
 
         Ok(results)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn compile_files_warns_on_duplicate_module_name() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("tsmi_dup_mod_{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("first.mib");
+        let second = dir.join("second.mib");
+        let body = "DUP-TEST-MIB DEFINITIONS ::= BEGIN\nEND\n";
+        fs::write(&first, body).unwrap();
+        fs::write(&second, body).unwrap();
+
+        let config = CompilerConfig {
+            dry_run: true,
+            cache_dir: None,
+            ..CompilerConfig::default()
+        };
+        let compiler = MibCompiler::new(config);
+        let results = compiler.compile_files(&[first, second]).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        let dup = results.iter().find(|r| r.name == "DUP-TEST-MIB").unwrap();
+        assert!(
+            dup.warnings
+                .iter()
+                .any(|w| w.contains("duplicate module 'DUP-TEST-MIB'")),
+            "expected duplicate module warning, got: {:?}",
+            dup.warnings
+        );
     }
 }

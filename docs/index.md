@@ -15,7 +15,7 @@ Welcome to the documentation for **`trishul-smi`** (repository: `trishul-smi-rus
 | **[Semantic Linting & Auto-Fix](./linting.md)** | Complete reference for all 12 lint rules (8 `core` + 4 `strict`), rule IDs, severities, `--select`/`--ignore`/`--fail-level`, `text`/`json`/SARIF 2.1.0 outputs, and local-only fail-closed `--fix`/`--diff` semantics. |
 | **[JSON IR Schema 1.1 & Bundles](./json-bundles.md)** | Exact Schema 1.1 module specification, compact single-line `oid_path` formatting, `--no-texts`, `--reproducible`, `manifest.json`, numerically sorted `oid_index.json`, and runtime integration notes. |
 | **[Architecture & Security](./architecture.md)** | 7-layer compiler architecture from core data models to the `tsmi` CLI, plus security guarantees (`#![forbid(unsafe_code)]`, `MAX_DEPTH = 128`, SSRF DNS pinning, ZIP bomb/symlink defenses, TOCTOU-safe bounded I/O). |
-| **[Benchmarks & Performance](./benchmarks.md)** | Constrained-resource benchmarks comparing `trishul-smi-rust` against Rust (`mib-rs`, `snmp-mib`) and Python (`trishul-smi`, `pysmi`, `pysnmp`) MIB toolchains. |
+| **[Benchmarks & Performance](./benchmarks.md)** | Constrained-resource benchmarks comparing `trishul-smi-rust` against Rust (`mib-rs`), C (`libsmi`), and pure-Python (`trishul-smi`), plus Criterion A/B microbenchmarks. |
 
 ---
 

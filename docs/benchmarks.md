@@ -176,6 +176,23 @@ Direct apples-to-apples JSON IR Schema 1.1 comparison across native Rust (`trish
 
 ---
 
+## Unreleased Microbenchmarks (PR #24 — Criterion A/B)
+
+Release-mode Criterion A/B medians (`benches/smi_bench.rs`) comparing `main` (pre-change) against PR #24 (`fix/audit-bugs-and-perf-11-23`). PR #24 CI verification: `cargo test --workspace` 151 passed, 0 failed across Linux, macOS, and Windows; `cargo clippy --workspace --all-targets -- -D warnings` 0 errors, 0 warnings.
+
+| Benchmark | Pre-change (main) | Post-change (PR #24) | Speedup |
+| --- | ---: | ---: | ---: |
+| `small_1x25/texts_on` | 129.28 µs | **126.57 µs** | **1.02×** |
+| `small_1x25/texts_off` | 128.57 µs | **127.22 µs** | **1.01×** |
+| `medium_10x250/texts_on` | 1.3453 ms | **1.2858 ms** | **1.05×** |
+| `medium_10x250/texts_off` | 1.2333 ms | **1.2225 ms** | **1.01×** |
+| `large_50x2500/texts_on` | 12.327 ms | **12.306 ms** | **1.00×** |
+| `large_50x2500/texts_off` | 11.653 ms | **11.554 ms** | **1.01×** |
+| `heavy_single_1x500/texts_on` | 2.4600 ms | **2.3743 ms** | **1.04×** |
+| `heavy_single_1x500/texts_off` | 2.3523 ms | **2.2696 ms** | **1.04×** |
+
+---
+
 ## Future Optimization Roadmap (`v0.2.0` Candidates)
 
 The `v0.1.1` release closed every non-breaking coverage, OID, speed, and compile/lint RSS gap (**100.0% coverage**, **100.0% OIDs**, **105 MB** max RSS on 286 Cisco MIBs). The remaining memory optimizations below require **SemVer-breaking changes to public Rust model structs** (JSON IR Schema 1.1 stays unchanged) and are deferred for consideration in **`v0.2.0`**:

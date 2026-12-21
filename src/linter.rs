@@ -1669,10 +1669,14 @@ fn scan_header_tokens(src: &str) -> Vec<SourceToken<'_>> {
             }
             continue;
         }
-        // Quoted string.
+        // Quoted string (O(N) forward escape skip for `\"`, `\\`, etc.).
         if b == b'"' {
             i += 1;
             while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
                 if bytes[i] == b'"' {
                     i += 1;
                     break;
@@ -2556,4 +2560,69 @@ pub fn read_local_fix_source(path: &Path) -> Result<FixSource, TrishulError> {
         is_local_file: true,
         origin: path.display().to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scan_header_tokens;
+
+    #[test]
+    fn scan_header_tokens_handles_escaped_quotes() {
+        let src = r#"
+ESC-MIB DEFINITIONS ::= BEGIN
+-- "comment with \"quote\""
+DESCRIPTION "hello \"world\""
+IMPORTS
+    OBJECT-TYPE FROM SNMPv2-SMI;
+END
+"#;
+        let tokens = scan_header_tokens(src);
+        let texts: Vec<&str> = tokens.iter().map(|t| t.text).collect();
+        assert!(texts.contains(&"IMPORTS"), "got tokens: {texts:?}");
+        assert!(texts.contains(&"OBJECT-TYPE"), "got tokens: {texts:?}");
+        assert!(texts.contains(&"SNMPv2-SMI"), "got tokens: {texts:?}");
+
+        let trailing_bs = r#"A "path\\" B"#;
+        let texts2: Vec<&str> = scan_header_tokens(trailing_bs)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(texts2, vec!["A", "B"]);
+    }
+
+    #[test]
+    fn scan_header_tokens_handles_escape_edge_cases() {
+        // Triple backslash before quote escapes the quote; string closes at the following `"`.
+        let triple_bs = r#"A "a\\\"b" B"#;
+        let tokens: Vec<&str> = scan_header_tokens(triple_bs)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(tokens, vec!["A", "B"]);
+
+        // Escaped quote at index 0 of string body does not prematurely close the string.
+        let leading_escaped = r#""\" still-in-string" A"#;
+        let tokens: Vec<&str> = scan_header_tokens(leading_escaped)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(tokens, vec!["A"]);
+
+        // Leading backslash at index 0 outside a string is skipped, so `"A"` is scanned as a string.
+        let escaped_at_zero = r#"\"A" B"#;
+        let tokens: Vec<&str> = scan_header_tokens(escaped_at_zero)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(tokens, vec!["B"]);
+
+        // Unterminated strings at EOF terminate cleanly without panic or out-of-bounds.
+        for eof_case in [r#"A "unterminated"#, r#"A "trailing-bs\"#, r#"A "end-bs\\"#] {
+            let tokens: Vec<&str> = scan_header_tokens(eof_case)
+                .into_iter()
+                .map(|t| t.text)
+                .collect();
+            assert_eq!(tokens, vec!["A"], "case: {eof_case}");
+        }
+    }
 }
