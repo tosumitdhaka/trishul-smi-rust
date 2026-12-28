@@ -9,10 +9,13 @@
 [![docs.rs](https://img.shields.io/docsrs/trishul-smi?style=flat&color=2563EB)](https://docs.rs/trishul-smi)
 [![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-smi-rust/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tosumitdhaka/trishul-smi-rust/actions/workflows/ci.yml)
 [![MSRV 1.88+](https://img.shields.io/badge/MSRV-1.88%2B-E8792A?style=flat)](Cargo.toml)
-[![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-smi-rust?style=flat&color=16A34A)](LICENSE)<br/>
+[![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-smi-rust?style=flat&color=16A34A)](LICENSE)
+<br/>
 [![crates.io downloads](https://img.shields.io/crates/d/trishul-smi?style=flat&label=crates.io%20downloads&color=0EA5E9)](https://crates.io/crates/trishul-smi)
 [![PyPI downloads](https://img.shields.io/pypi/dm/trishul-smi-rust?style=flat&label=PyPI%20downloads&color=2563EB)](https://pypistats.org/packages/trishul-smi-rust)
 [![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-smi-rust?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-smi-rust/stargazers)
+<br/>
+[![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/tosumitdhaka/badge.svg)](https://hub.xerj.org/contributors/tosumitdhaka)
 
 **21.4× faster** than libsmi · **8.25× faster** than mib-rs · **1,768/1,768** LibreNMS MIBs · **0 `unsafe`** Rust
 
