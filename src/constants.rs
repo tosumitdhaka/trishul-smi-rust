@@ -48,7 +48,7 @@ pub const JSON_IR_SCHEMA_VERSION: &str = "1.1";
 pub const GENERATED_BY: &str = "trishul-smi";
 
 /// Disk cache schema version.
-pub const CACHE_SCHEMA_VERSION: u32 = 2;
+pub const CACHE_SCHEMA_VERSION: u32 = 3;
 
 /// Fixed ISO-8601 timestamp emitted when `--reproducible` is enabled.
 pub const REPRODUCIBLE_GENERATED_AT: &str = "1970-01-01T00:00:00Z";
@@ -132,7 +132,7 @@ mod tests {
     fn schema_and_reproducible_constants() {
         assert_eq!(JSON_IR_SCHEMA_VERSION, "1.1");
         assert_eq!(GENERATED_BY, "trishul-smi");
-        assert_eq!(CACHE_SCHEMA_VERSION, 2);
+        assert_eq!(CACHE_SCHEMA_VERSION, 3);
         assert_eq!(REPRODUCIBLE_GENERATED_AT, "1970-01-01T00:00:00Z");
     }
 

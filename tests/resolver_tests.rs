@@ -709,3 +709,238 @@ fn explicit_non_base_import_miss_does_not_leak_to_unrelated_provider() {
         Vec::<u32>::new()
     );
 }
+
+#[test]
+fn private_cache_does_not_touch_legacy_or_python_entries() {
+    let dir = TempDir::new("producer_namespaces");
+    let module = MibModule {
+        name: "OWN-MIB".into(),
+        ..Default::default()
+    };
+    let cache = MibCache::new(dir.path(), 0);
+    let mut witnesses = Vec::new();
+    for subdir in ["compiled", "compiled-python"] {
+        let foreign = dir.path().join(subdir);
+        fs::create_dir_all(&foreign).unwrap();
+        for ext in ["json", "bin"] {
+            let p = foreign.join(format!("OWN-MIB.{ext}"));
+            fs::write(&p, b"sentinel: not Rust-owned").unwrap();
+            let stamp = fs::metadata(&p).unwrap().modified().unwrap();
+            witnesses.push((p, stamp));
+        }
+    }
+    assert!(
+        cache
+            .get_offline_fallback("OWN-MIB", CompileMode::Strict, true)
+            .unwrap()
+            .is_none()
+    );
+    cache
+        .put("OWN-MIB", &module, "fp", CompileMode::Strict, true)
+        .unwrap();
+    assert_eq!(cache.compiled_dir(), dir.path().join("compiled-rust"));
+    assert!(
+        cache
+            .get_offline_fallback("OWN-MIB", CompileMode::Strict, true)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        cache
+            .get_offline_fallback("OWN-MIB", CompileMode::Permissive, true)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        cache
+            .get_offline_fallback("OWN-MIB", CompileMode::Strict, false)
+            .unwrap()
+            .is_none()
+    );
+    for (p, stamp) in witnesses {
+        assert_eq!(fs::read(&p).unwrap(), b"sentinel: not Rust-owned");
+        assert_eq!(fs::metadata(p).unwrap().modified().unwrap(), stamp);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_accepts_linked_root_but_not_linked_producer_directory() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new("producer_links");
+    let root = dir.path().join("root");
+    fs::create_dir(&root).unwrap();
+    let linked_root = dir.path().join("linked-root");
+    symlink(&root, &linked_root).unwrap();
+    let cache = MibCache::new(&linked_root, 0);
+    let module = MibModule {
+        name: "TEST-MIB".into(),
+        ..Default::default()
+    };
+    cache
+        .put("TEST-MIB", &module, "fp", CompileMode::Strict, true)
+        .unwrap();
+    assert!(
+        cache
+            .get_offline_fallback("TEST-MIB", CompileMode::Strict, true)
+            .unwrap()
+            .is_some()
+    );
+    let own = cache.compiled_dir();
+    let sibling = root.join("compiled-python");
+    fs::rename(&own, &sibling).unwrap();
+    symlink(&sibling, &own).unwrap();
+    assert!(!matches!(
+        cache.get_offline_fallback("TEST-MIB", CompileMode::Strict, true),
+        Ok(Some(_))
+    ));
+    assert!(
+        cache
+            .put("TEST-MIB", &module, "different", CompileMode::Strict, true)
+            .is_err()
+    );
+    let bytes = fs::read(sibling.join("TEST-MIB.json")).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("\"fp\""));
+}
+
+#[test]
+fn collision_cache_status_tracks_final_winner_in_both_orders() {
+    for (alias, win_oid, win_cached) in [("Z-ALIAS", "1.4", false), ("A-ALIAS", "1.3", true)] {
+        let dir = TempDir::new("cache_winner");
+        let src = dir.path().join("source");
+        fs::create_dir(&src).unwrap();
+        for (name, suffix) in [("REAL-MIB", "3"), (alias, "4")] {
+            fs::write(src.join(format!("{name}.mib")), format!("REAL-MIB DEFINITIONS ::= BEGIN\nroot OBJECT IDENTIFIER ::= {{ iso {suffix} }}\nEND\n")).unwrap();
+        }
+        let cfg = CompilerConfig {
+            cache_dir: Some(dir.path().join("cache")),
+            ..Default::default()
+        };
+        let reader = FileReader::new(&src, 1024 * 1024).unwrap();
+        let resolver = MibResolver::new(&reader, &cfg).with_jobs(Some(1));
+        let first = resolver.resolve(&["REAL-MIB"]).unwrap();
+        assert!(!first.cached_modules.contains("REAL-MIB"));
+        let both = resolver.resolve(&["REAL-MIB", alias]).unwrap();
+        assert_eq!(
+            both.context.modules["REAL-MIB"].objects["root"]
+                .oid
+                .as_deref(),
+            Some(win_oid)
+        );
+        assert_eq!(both.cached_modules.contains("REAL-MIB"), win_cached);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn isolated_cache_skips_nonregular_entries_and_never_rewrites_them() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new("entry_kind");
+    let cache = MibCache::new(dir.path(), 0);
+    let module = MibModule {
+        name: "EXAMPLE".into(),
+        ..Default::default()
+    };
+    cache
+        .put("EXAMPLE", &module, "original", CompileMode::Strict, true)
+        .unwrap();
+    let saved = dir.path().join("saved");
+    fs::create_dir(&saved).unwrap();
+    for ext in ["json", "bin"] {
+        let own = cache.compiled_dir().join(format!("EXAMPLE.{ext}"));
+        if own.exists() {
+            let dest = saved.join(format!("EXAMPLE.{ext}"));
+            fs::rename(&own, &dest).unwrap();
+            symlink(&dest, &own).unwrap();
+        }
+    }
+    assert!(!matches!(
+        cache.get_offline_fallback("EXAMPLE", CompileMode::Strict, true),
+        Ok(Some(_))
+    ));
+    assert!(
+        cache
+            .put("EXAMPLE", &module, "replacement", CompileMode::Strict, true)
+            .is_err()
+    );
+    for file in fs::read_dir(saved).unwrap() {
+        let file = file.unwrap();
+        assert!(
+            fs::symlink_metadata(cache.compiled_dir().join(file.file_name()))
+                .unwrap()
+                .is_symlink()
+        );
+    }
+}
+
+#[test]
+fn invalid_cached_declared_name_misses_but_valid_alias_is_retained() {
+    let root = TempDir::new("declared_name");
+    let cache = MibCache::new(root.path(), 0);
+    let module = MibModule {
+        name: "DECLARED-MIB".into(),
+        ..Default::default()
+    };
+    cache
+        .put("ALIAS-MIB", &module, "fp", CompileMode::Strict, true)
+        .unwrap();
+    assert_eq!(
+        cache
+            .get_offline_fallback("ALIAS-MIB", CompileMode::Strict, true)
+            .unwrap()
+            .unwrap()
+            .name,
+        "DECLARED-MIB"
+    );
+    let path = cache.json_path("ALIAS-MIB").unwrap();
+    #[cfg(feature = "binary-cache")]
+    fs::remove_file(cache.bin_path("ALIAS-MIB").unwrap()).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    json["module"]["name"] = serde_json::json!("invalid name");
+    fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert!(
+        cache
+            .get("ALIAS-MIB", "fp", CompileMode::Strict, true)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        cache
+            .get_offline_fallback("ALIAS-MIB", CompileMode::Strict, true)
+            .unwrap()
+            .is_none()
+    );
+    assert!(path.exists());
+}
+
+#[cfg(feature = "binary-cache")]
+#[test]
+fn matching_new_json_cache_hit_is_not_hidden_by_mismatching_binary_entry() {
+    let root = TempDir::new("bin_json_matching");
+    let cache = MibCache::new(root.path(), 0);
+    let module = MibModule {
+        name: "SAMPLE".into(),
+        ..Default::default()
+    };
+    cache
+        .put("SAMPLE", &module, "older", CompileMode::Strict, true)
+        .unwrap();
+    let path = cache.bin_path("SAMPLE").unwrap();
+    let previous = fs::read(&path).unwrap();
+    cache
+        .put("SAMPLE", &module, "newer", CompileMode::Permissive, false)
+        .unwrap();
+    fs::write(&path, previous).unwrap();
+    assert!(
+        cache
+            .get("SAMPLE", "newer", CompileMode::Permissive, false)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        cache
+            .get_offline_fallback("SAMPLE", CompileMode::Permissive, false)
+            .unwrap()
+            .is_some()
+    );
+}

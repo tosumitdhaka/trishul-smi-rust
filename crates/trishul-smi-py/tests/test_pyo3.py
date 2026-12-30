@@ -186,3 +186,15 @@ def test_lint_modules_invalid_profile_raises():
             [str(FIXTURES_DIR)],
             profile="nonexistent",
         )
+
+@pytest.mark.parametrize("cache_dir", [None, ""])
+def test_disabled_cache_does_not_write_to_cwd(tmp_path, monkeypatch, cache_dir):
+    monkeypatch.chdir(tmp_path)
+    out_dir = tmp_path / "out"
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "LOCAL-MIB.mib").write_text("LOCAL-MIB DEFINITIONS ::= BEGIN\nroot OBJECT IDENTIFIER ::= { iso 3 }\nEND\n")
+    for _ in range(2):
+        result = trishul_smi_rust.compile_modules(["LOCAL-MIB"], [str(source)], output_dir=str(out_dir), cache_dir=cache_dir)
+        assert result[0]["status"] == "compiled"
+    assert {p.name for p in tmp_path.iterdir()} == {"out","source"}

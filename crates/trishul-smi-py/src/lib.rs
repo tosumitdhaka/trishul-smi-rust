@@ -38,7 +38,10 @@ const fn compile_status_str(status: CompileStatus) -> &'static str {
     }
 }
 
-fn build_reader_chain(mib_dirs: &[String], max_mib_size: usize) -> Result<ReaderChain, TrishulError> {
+fn build_reader_chain(
+    mib_dirs: &[String],
+    max_mib_size: usize,
+) -> Result<ReaderChain, TrishulError> {
     let mut readers = ReaderChain::new();
     for dir in mib_dirs {
         let path = PathBuf::from(dir);
@@ -104,7 +107,7 @@ fn compile_modules<'py>(
                 dry_run,
                 emit_manifest,
                 emit_oid_index,
-                cache_dir: cache_dir.map(PathBuf::from),
+                cache_dir: cache_dir.filter(|s| !s.is_empty()).map(PathBuf::from),
                 jobs,
                 ..CompilerConfig::default()
             };
@@ -176,11 +179,7 @@ fn resolve_modules<'py>(
 /// Parses an SMIv1/SMIv2 MIB source string into summary metadata.
 #[pyfunction]
 #[pyo3(signature = (source, permissive = false))]
-fn parse_mib<'py>(
-    py: Python<'py>,
-    source: &str,
-    permissive: bool,
-) -> PyResult<Bound<'py, PyDict>> {
+fn parse_mib<'py>(py: Python<'py>, source: &str, permissive: bool) -> PyResult<Bound<'py, PyDict>> {
     let mode = if permissive {
         CompileMode::Permissive
     } else {
