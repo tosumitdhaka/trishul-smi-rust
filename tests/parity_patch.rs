@@ -215,6 +215,20 @@ fn ambiguous_syntax_does_not_grant_empty_octets() {
             "''H",
         ));
     }
+    // The ordinary parser accepts a generic token inside a prior DEFVAL
+    // and inside ASN.1 tag brackets. Neither is the declaration assignment.
+    cases.push(start.replace(
+        "DEFVAL { ''H }",
+        "DEFVAL { ::= } DEFVAL { ''H } SYNTAX INTEGER",
+    ));
+    cases.push(
+        start
+            .replace(
+                "SYNTAX OCTET STRING",
+                "SYNTAX [APPLICATION ::= 1] OCTET STRING",
+            )
+            .replace("DEFVAL { ''H }", "DEFVAL { ''H } SYNTAX INTEGER"),
+    );
     for text in cases {
         assert!(parse_mib(&text, CompileMode::Strict).is_err(), "{text}");
         assert!(

@@ -71,7 +71,7 @@ size zero (RFC 2578 §7.9). This includes local octet types and the unambiguousl
 imported standard `DisplayString FROM SNMPv2-TC`. A source-only parse does not
 guess an arbitrary remote textual convention's base type. Numeric defaults,
 whitespace-only and nested literals, and `VARIATION` keep their prior behavior.
-In notification declarations and the `OBJECTS` / `NOTIFICATIONS` member lists,
+In `NOTIFICATION-TYPE` declarations and the `OBJECTS` / `NOTIFICATIONS` member lists,
 uppercase-initial vendor descriptors require permissive mode; it preserves their
 spelling and records a warning. Reserved words are not descriptors in either mode.
 If either notification list is present, supply at least one member; omit the optional

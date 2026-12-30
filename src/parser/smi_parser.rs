@@ -523,13 +523,13 @@ impl<'a> Parser<'a> {
     fn parse_object_default(
         &mut self,
         obj: &MibObject,
-        definition_start: usize,
-        single_syntax: &mut Option<bool>,
+        duplicate_syntax: bool,
     ) -> Result<String, TrishulError> {
         // Only a single *zero-digit* radix literal directly inside the OBJECT-TYPE
         // DEFVAL braces is an empty-octet spelling. Nested, numeric, whitespace
         // and VARIATION/generic/constraint paths keep their original rules.
-        if self.check_kind(TokenKind::LBrace)
+        if !duplicate_syntax
+            && self.check_kind(TokenKind::LBrace)
             && let Some(tok) = self.peek_n(1).copied()
             && matches!(tok.kind, TokenKind::HexString | TokenKind::BinString)
             && tok.radix_digits().is_some_and(<[u8]>::is_empty)
@@ -537,33 +537,24 @@ impl<'a> Parser<'a> {
             && obj.enums.is_empty()
             && sizes_admit_zero(&obj.constraints)
             && let Some(syntax) = &obj.syntax
-            // The regular parser tolerates duplicate clauses. Only grant this
-            // special case to a single unambiguous SYNTAX; inspect the macro once
-            // and only when a true-empty candidate needs it. A later replacement
-            // cannot retroactively turn an accepted octet default into an INTEGER.
-            && *single_syntax.get_or_insert_with(|| self.tokens[definition_start..]
-                .iter().take_while(|t| t.kind != TokenKind::Assign)
-                .filter(|t| t.kind == TokenKind::Keyword(Keyword::Syntax)).take(2).count() == 1)
         {
             self.pos += 3;
-            if syntax != "OCTET STRING" {
-                // Known primitive non-octet types never need forward resolution:
-                // preserve strict first-error diagnostics at the original token.
-                if is_builtin_non_octet(syntax) {
-                    return self.check_radix_literal(&tok);
-                }
-                // Scoped source-order marker: remove the ordinary warning only if
-                // a local/standard type is proven after all declarations are read.
-                let slot = if self.mode == CompileMode::Permissive {
-                    let index = self.module.parser_warnings.len();
-                    self.check_radix_literal(&tok)?;
-                    Some(index)
-                } else {
-                    None
-                };
-                self.pending_empty_defaults
-                    .push((syntax.clone(), tok, slot));
+            // A known non-octet primitive can never become an octet default:
+            // retain the immediate original-token strict error.
+            if syntax != "OCTET STRING" && is_builtin_non_octet(syntax) {
+                return self.check_radix_literal(&tok);
             }
+            // Reserve the ordinary warning at its original position. It is
+            // withdrawn only after the final type and macro clauses are known.
+            let slot = if self.mode == CompileMode::Permissive {
+                let index = self.module.parser_warnings.len();
+                self.check_radix_literal(&tok)?;
+                Some(index)
+            } else {
+                None
+            };
+            self.pending_empty_defaults
+                .push((syntax.clone(), tok, slot));
             return Ok(tok.as_str_lossy().into_owned());
         }
         self.parse_defval()
@@ -1053,10 +1044,24 @@ impl<'a> Parser<'a> {
             ..Default::default()
         };
 
-        let definition_start = self.pos;
-        let mut single_syntax = None;
+        let first_pending = self.pending_empty_defaults.len();
+        let mut duplicate_syntax = false;
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(Keyword::Syntax) {
+                if obj.syntax.is_some() {
+                    // Count only clauses actually consumed by the grammar; never
+                    // rescan tokens inside tags, constraints or nested defaults.
+                    duplicate_syntax = true;
+                    if let Some((_, tok, _)) = self.pending_empty_defaults.get(first_pending) {
+                        let tok = *tok;
+                        self.pending_empty_defaults.truncate(first_pending);
+                        if self.mode == CompileMode::Strict {
+                            self.check_radix_literal(&tok)?;
+                        }
+                        // In permissive mode keep original warnings for every
+                        // revoked candidate in the order they were recorded.
+                    }
+                }
                 let parsed = self.parse_type_expr(&name)?;
                 obj.syntax = Some(parsed.syntax_text);
                 obj.constraints = parsed.constraints;
@@ -1082,8 +1087,7 @@ impl<'a> Parser<'a> {
                 obj.augments = Some(target);
                 self.expect_kind(TokenKind::RBrace, "}")?;
             } else if self.eat_keyword(Keyword::Defval) {
-                obj.defval =
-                    Some(self.parse_object_default(&obj, definition_start, &mut single_syntax)?);
+                obj.defval = Some(self.parse_object_default(&obj, duplicate_syntax)?);
             } else {
                 return Err(self.error_here(
                     &[
