@@ -119,7 +119,10 @@ impl MibCache {
     ///
     /// # Errors
     ///
-    /// Returns [`TrishulError::InvalidMibName`] if `name` fails security validation.
+    /// Returns [`TrishulError::InvalidMibName`] for an invalid key, or
+    /// [`TrishulError::MibCache`] if the producer directory or entry is
+    /// redirected, not the expected file kind, or cannot be inspected.
+    /// The resolver treats cache errors as misses; this direct API reports them.
     pub fn get(
         &self,
         name: &str,
@@ -142,7 +145,10 @@ impl MibCache {
     ///
     /// # Errors
     ///
-    /// Returns [`TrishulError::InvalidMibName`] if `name` fails security validation.
+    /// Returns [`TrishulError::InvalidMibName`] for an invalid key, or
+    /// [`TrishulError::MibCache`] if the producer directory or entry is
+    /// redirected, not the expected file kind, or cannot be inspected.
+    /// A resolver without source treats such an error as a cache miss.
     pub fn get_offline_fallback(
         &self,
         name: &str,
