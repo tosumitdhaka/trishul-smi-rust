@@ -196,6 +196,25 @@ fn ambiguous_syntax_does_not_grant_empty_octets() {
         object_source("Bytes ::= OCTET STRING", "Bytes", "''H")
             .replace("DEFVAL { ''H }", "DEFVAL { ''H } SYNTAX INTEGER"),
     );
+    // ASN.1 reserved names and SMI application-wide primitives are not
+    // user-defined octet aliases, even if the general parser retained a
+    // malformed local assignment with the same spelling.
+    for primitive in [
+        "BOOLEAN",
+        "Counter32",
+        "Gauge32",
+        "Integer32",
+        "IpAddress",
+        "Opaque",
+        "TimeTicks",
+        "Unsigned32",
+    ] {
+        cases.push(object_source(
+            &format!("{primitive} ::= OCTET STRING\nAlias ::= {primitive}"),
+            "Alias",
+            "''H",
+        ));
+    }
     for text in cases {
         assert!(parse_mib(&text, CompileMode::Strict).is_err(), "{text}");
         assert!(

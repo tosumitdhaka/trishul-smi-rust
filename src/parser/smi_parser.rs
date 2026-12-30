@@ -158,7 +158,7 @@ fn accepts_empty_octets(
         }
         // A reserved primitive base cannot be redefined as a byte string by a
         // malformed local assignment with that spelling.
-        if Keyword::from_bytes(name.as_bytes()).is_some() || name.contains(' ') {
+        if is_builtin_non_octet(name) {
             break false;
         }
         if let Some(result) = memo.get(name) {
@@ -194,6 +194,14 @@ fn accepts_empty_octets(
         memo.insert(name.to_owned(), result);
     }
     result
+}
+
+// Called after OCTET STRING is handled. Not all ASN.1 reserved type names
+// (for example BOOLEAN) have a dedicated lexer Keyword variant.
+fn is_builtin_non_octet(name: &str) -> bool {
+    Keyword::from_bytes(name.as_bytes()).is_some()
+        || is_reserved_descriptor(name)
+        || name.contains(' ')
 }
 
 fn is_reserved_descriptor(name: &str) -> bool {
@@ -541,7 +549,7 @@ impl<'a> Parser<'a> {
             if syntax != "OCTET STRING" {
                 // Known primitive non-octet types never need forward resolution:
                 // preserve strict first-error diagnostics at the original token.
-                if Keyword::from_bytes(syntax.as_bytes()).is_some() || syntax.contains(' ') {
+                if is_builtin_non_octet(syntax) {
                     return self.check_radix_literal(&tok);
                 }
                 // Scoped source-order marker: remove the ordinary warning only if
