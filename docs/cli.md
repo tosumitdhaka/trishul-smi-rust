@@ -52,9 +52,12 @@ The following flags are accepted by both `tsmi compile` and `tsmi lint`:
 **Cache upgrade (unreleased candidate):** The Rust CLI and Rust-backed Python extension now store entries under
 `<cache-dir>/compiled-rust/` (cache schema 3); public JSON IR is still schema 1.1.
 Pass the **root**, not a producer subdirectory. Neither the old `compiled/` nor the
-Python producer's entries are read, removed, or migrated. Recompile once with each
-required parser mode and the source files available before going offline; a cache
-entry only serves its recorded mode/text options. Use a fresh output directory;
+Python producer's entries are read, removed, or migrated. Re-prime using the
+parser mode and text options you will use, with source files available before
+going offline. Each module has one cache entry per producer root, valid only
+for its recorded mode/text options; sequential runs with different settings can
+overwrite it. Use separate cache roots for mode/text variants that must operate
+independently offline. Use a fresh output directory;
 check each requested status, missing dependencies, and expected numeric OIDs
 before switching consumers. Old outputs can remain from an earlier successful
 run. If both programs are still old, keep separate cache roots. The cache is not
