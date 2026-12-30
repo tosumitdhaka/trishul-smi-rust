@@ -414,14 +414,14 @@ END
 "#,
         ),
         (
-            "empty hex literal",
+            "whitespace-only hex literal",
             r#"
 QUIRK-MIB DEFINITIONS ::= BEGIN
 qObj OBJECT-TYPE
     SYNTAX OCTET STRING
     MAX-ACCESS read-only
     STATUS current
-    DEFVAL { ''H }
+    DEFVAL { ' 'H }
     ::= { iso 1 }
 END
 "#,
