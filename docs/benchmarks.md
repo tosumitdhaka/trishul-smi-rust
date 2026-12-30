@@ -1,5 +1,7 @@
 # Benchmarks & Performance Reference (`v0.1.1`)
 
+For paired release-to-release comparisons on a standard GitHub-hosted Linux runner, see [the benchmark CI guide](ci-benchmarks.md). The numbers below are the historical v0.1.1 external comparisons.
+
 Focused, constrained-resource, apples-to-apples benchmarks organized into **3 distinct 1-vs-1 comparison groups**, measuring **both performance (speed & Peak RSS) and quality/coverage**:
 
 1. **Group 1 — Rust API:** `trishul-smi-rust` (`0.1.1`) vs [`mib-rs`](https://crates.io/crates/mib-rs) (`0.10.0`)
