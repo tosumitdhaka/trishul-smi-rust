@@ -5,7 +5,7 @@
 //! ([`MAX_DEPTH`]) and supporting both [`CompileMode::Strict`] and
 //! [`CompileMode::Permissive`] modes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde_json::json;
@@ -61,6 +61,7 @@ pub(crate) fn parse_mib_with_options(
         tokens,
         pos: 0,
         depth: 0,
+        pending_empty_defaults: Vec::new(),
         mode,
         skip_texts,
         module: MibModule {
@@ -72,6 +73,7 @@ pub(crate) fn parse_mib_with_options(
     };
 
     parser.parse_module()?;
+    parser.validate_pending_defaults()?;
     Ok(parser.module)
 }
 
@@ -128,6 +130,180 @@ struct ParsedTypeExpr {
     enums: BTreeMap<String, i64>,
 }
 
+// Every applied SIZE restriction must contain length 0. An unknown bound is not
+// evidence: this narrow rule does not attempt general constraint/type checking.
+fn sizes_admit_zero(constraints: &[Constraint]) -> bool {
+    constraints.iter().all(|c| {
+        c.kind == "size"
+            && c.data.as_array().is_some_and(|union| {
+                union.iter().any(|v| {
+                    v.as_u64() == Some(0) || v.as_array().is_some_and(|bounds| {
+            matches!(bounds.as_slice(), [lo, hi] if lo.as_u64() == Some(0) && hi.as_u64().is_some())
+        })
+                })
+            })
+    })
+}
+
+fn accepts_empty_octets(
+    start: &str,
+    module: &MibModule,
+    memo: &mut BTreeMap<String, bool>,
+) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut name = start;
+    let result = loop {
+        if name == "OCTET STRING" {
+            break true;
+        }
+        // A reserved primitive base cannot be redefined as a byte string by a
+        // malformed local assignment with that spelling.
+        if is_builtin_non_octet(name) {
+            break false;
+        }
+        if let Some(result) = memo.get(name) {
+            break *result;
+        }
+        if !seen.insert(name) {
+            break false;
+        }
+        if let Some(def) = module.types.get(name) {
+            if def.enums.is_empty()
+                && sizes_admit_zero(&def.constraints)
+                && let Some(base) = &def.base_type
+            {
+                name = base;
+                continue;
+            }
+            break false;
+        }
+        // SNMPv2-TC is already a built-in base module; its DisplayString is
+        // defined by RFC 2579 §2 as OCTET STRING (SIZE (0..255)).
+        // Never infer a vendor type by its spelling or an ambiguous import.
+        let mut providers = module
+            .imports
+            .iter()
+            .filter(|(_, symbols)| symbols.iter().any(|s| s == name));
+        break name == "DisplayString"
+            && providers
+                .next()
+                .is_some_and(|(provider, _)| provider == "SNMPv2-TC")
+            && providers.next().is_none();
+    };
+    for name in seen {
+        memo.insert(name.to_owned(), result);
+    }
+    result
+}
+
+// Called after OCTET STRING is handled. Not all ASN.1 reserved type names
+// (for example BOOLEAN) have a dedicated lexer Keyword variant.
+fn is_builtin_non_octet(name: &str) -> bool {
+    Keyword::from_bytes(name.as_bytes()).is_some()
+        || is_reserved_descriptor(name)
+        || name.contains(' ')
+}
+
+fn is_reserved_descriptor(name: &str) -> bool {
+    matches!(
+        name,
+        "ABSENT"
+            | "ACCESS"
+            | "AGENT-CAPABILITIES"
+            | "ANY"
+            | "APPLICATION"
+            | "AUGMENTS"
+            | "BEGIN"
+            | "BIT"
+            | "BITS"
+            | "BOOLEAN"
+            | "BY"
+            | "CHOICE"
+            | "COMPONENT"
+            | "COMPONENTS"
+            | "CONTACT-INFO"
+            | "Counter32"
+            | "Counter64"
+            | "CREATION-REQUIRES"
+            | "DEFAULT"
+            | "DEFINED"
+            | "DEFINITIONS"
+            | "DEFVAL"
+            | "DESCRIPTION"
+            | "DISPLAY-HINT"
+            | "END"
+            | "ENTERPRISE"
+            | "ENUMERATED"
+            | "EXPLICIT"
+            | "EXPORTS"
+            | "EXTERNAL"
+            | "FALSE"
+            | "FROM"
+            | "Gauge32"
+            | "GROUP"
+            | "IDENTIFIER"
+            | "IMPLICIT"
+            | "IMPLIED"
+            | "IMPORTS"
+            | "INCLUDES"
+            | "INDEX"
+            | "INTEGER"
+            | "Integer32"
+            | "IpAddress"
+            | "LAST-UPDATED"
+            | "MACRO"
+            | "MANDATORY-GROUPS"
+            | "MAX"
+            | "MAX-ACCESS"
+            | "MIN"
+            | "MIN-ACCESS"
+            | "MINUS-INFINITY"
+            | "MODULE"
+            | "MODULE-COMPLIANCE"
+            | "MODULE-IDENTITY"
+            | "NOTIFICATION-GROUP"
+            | "NOTIFICATION-TYPE"
+            | "NOTIFICATIONS"
+            | "NULL"
+            | "OBJECT"
+            | "OBJECT-GROUP"
+            | "OBJECT-IDENTITY"
+            | "OBJECT-TYPE"
+            | "OBJECTS"
+            | "OCTET"
+            | "OF"
+            | "Opaque"
+            | "OPTIONAL"
+            | "ORGANIZATION"
+            | "PLUS-INFINITY"
+            | "PRESENT"
+            | "PRIVATE"
+            | "PRODUCT-RELEASE"
+            | "REAL"
+            | "REFERENCE"
+            | "REVISION"
+            | "SEQUENCE"
+            | "SET"
+            | "SIZE"
+            | "STATUS"
+            | "STRING"
+            | "SUPPORTS"
+            | "SYNTAX"
+            | "TAGS"
+            | "TEXTUAL-CONVENTION"
+            | "TimeTicks"
+            | "TRAP-TYPE"
+            | "TRUE"
+            | "UNITS"
+            | "UNIVERSAL"
+            | "Unsigned32"
+            | "VARIABLES"
+            | "VARIATION"
+            | "WITH"
+            | "WRITE-SYNTAX"
+    )
+}
+
 struct Parser<'a> {
     src: &'a [u8],
     line_index: LineIndex,
@@ -136,6 +312,7 @@ struct Parser<'a> {
     depth: usize,
     mode: CompileMode,
     skip_texts: bool,
+    pending_empty_defaults: Vec<(String, Token<'a>, Option<usize>)>,
     module: MibModule,
 }
 
@@ -307,6 +484,94 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+
+    // RFC 2578 §3.7 reserved words cannot become identifiers in the
+    // permissive notification extension. Match case exactly, not prefixes.
+    fn check_notification_descriptor(
+        &mut self,
+        tok: &Token<'_>,
+        name: &str,
+    ) -> Result<(), TrishulError> {
+        if is_reserved_descriptor(name) {
+            return Err(self.error_at_token(tok, &["non-reserved notification descriptor"], None));
+        }
+        self.check_lowercase_descriptor(tok, name)
+    }
+
+    fn validate_pending_defaults(&mut self) -> Result<(), TrishulError> {
+        let mut memo = BTreeMap::new();
+        let mut remove_resolved = false;
+        for (syntax, tok, warning_slot) in std::mem::take(&mut self.pending_empty_defaults) {
+            if accepts_empty_octets(&syntax, &self.module, &mut memo) {
+                if let Some(slot) = warning_slot {
+                    self.module.parser_warnings[slot].clear();
+                    remove_resolved = true;
+                }
+            } else if warning_slot.is_none() {
+                self.check_radix_literal(&tok)?;
+            }
+        }
+        if remove_resolved {
+            self.module
+                .parser_warnings
+                .retain(|warning| !warning.is_empty());
+        }
+        Ok(())
+    }
+
+    // Count only clauses consumed by the grammar. On repeated SYNTAX/DEFVAL,
+    // retain legacy warnings at their original positions; strict mode reports
+    // the first formerly provisional token. Normal nonempty clauses are unchanged.
+    fn revoke_empty_defaults(&mut self, first: usize) -> Result<(), TrishulError> {
+        if let Some((_, tok, _)) = self.pending_empty_defaults.get(first) {
+            let tok = *tok;
+            self.pending_empty_defaults.truncate(first);
+            if self.mode == CompileMode::Strict {
+                self.check_radix_literal(&tok)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_object_default(
+        &mut self,
+        obj: &MibObject,
+        ambiguous_default: bool,
+    ) -> Result<String, TrishulError> {
+        // Only a single *zero-digit* radix literal directly inside the OBJECT-TYPE
+        // DEFVAL braces is an empty-octet spelling. Nested, numeric, whitespace
+        // and VARIATION/generic/constraint paths keep their original rules.
+        if !ambiguous_default
+            && self.check_kind(TokenKind::LBrace)
+            && let Some(tok) = self.peek_n(1).copied()
+            && matches!(tok.kind, TokenKind::HexString | TokenKind::BinString)
+            && tok.radix_digits().is_some_and(<[u8]>::is_empty)
+            && self.peek_n(2).is_some_and(|t| t.kind == TokenKind::RBrace)
+            && obj.enums.is_empty()
+            && sizes_admit_zero(&obj.constraints)
+            && let Some(syntax) = &obj.syntax
+        {
+            self.pos += 3;
+            // A known non-octet primitive can never become an octet default:
+            // retain the immediate original-token strict error.
+            if syntax != "OCTET STRING" && is_builtin_non_octet(syntax) {
+                return self.check_radix_literal(&tok);
+            }
+            // Reserve the ordinary warning at its original position. It is
+            // withdrawn only after the final type and macro clauses are known.
+            let slot = if self.mode == CompileMode::Permissive {
+                let index = self.module.parser_warnings.len();
+                self.check_radix_literal(&tok)?;
+                Some(index)
+            } else {
+                None
+            };
+            self.pending_empty_defaults
+                .push((syntax.clone(), tok, slot));
+            return Ok(tok.as_str_lossy().into_owned());
+        }
+        self.parse_defval()
     }
 
     fn check_radix_literal(&mut self, tok: &Token<'_>) -> Result<String, TrishulError> {
@@ -552,7 +817,7 @@ impl<'a> Parser<'a> {
                 self.parse_object_type(name, start_span)
             }
             TokenKind::Keyword(Keyword::NotificationType) => {
-                self.check_lowercase_descriptor(&name_tok, &name)?;
+                self.check_notification_descriptor(&name_tok, &name)?;
                 self.pos += 1;
                 self.parse_notification_type(name, start_span)
             }
@@ -793,8 +1058,14 @@ impl<'a> Parser<'a> {
             ..Default::default()
         };
 
+        let first_pending = self.pending_empty_defaults.len();
+        let mut ambiguous_default = false;
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(Keyword::Syntax) {
+                if obj.syntax.is_some() {
+                    ambiguous_default = true;
+                    self.revoke_empty_defaults(first_pending)?;
+                }
                 let parsed = self.parse_type_expr(&name)?;
                 obj.syntax = Some(parsed.syntax_text);
                 obj.constraints = parsed.constraints;
@@ -820,7 +1091,11 @@ impl<'a> Parser<'a> {
                 obj.augments = Some(target);
                 self.expect_kind(TokenKind::RBrace, "}")?;
             } else if self.eat_keyword(Keyword::Defval) {
-                obj.defval = Some(self.parse_defval()?);
+                if obj.defval.is_some() {
+                    ambiguous_default = true;
+                    self.revoke_empty_defaults(first_pending)?;
+                }
+                obj.defval = Some(self.parse_object_default(&obj, ambiguous_default)?);
             } else {
                 return Err(self.error_here(
                     &[
@@ -869,7 +1144,7 @@ impl<'a> Parser<'a> {
 
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(Keyword::Objects) {
-                obj.members = self.parse_ident_brace_list("OBJECTS")?;
+                obj.members = self.parse_brace_list("OBJECTS", true)?;
             } else if self.eat_keyword(Keyword::Status) {
                 let (_, st) = self.expect_ident()?;
                 obj.status = Some(st);
@@ -953,7 +1228,8 @@ impl<'a> Parser<'a> {
 
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(list_kw) {
-                obj.members = self.parse_ident_brace_list(list_kw.as_str())?;
+                obj.members =
+                    self.parse_brace_list(list_kw.as_str(), list_kw == Keyword::Notifications)?;
             } else if self.eat_keyword(Keyword::Status) {
                 let (_, st) = self.expect_ident()?;
                 obj.status = Some(st);
@@ -1608,10 +1884,26 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_ident_brace_list(&mut self, context: &str) -> Result<Vec<String>, TrishulError> {
+        self.parse_brace_list(context, false)
+    }
+
+    fn parse_brace_list(
+        &mut self,
+        context: &str,
+        notification_refs: bool,
+    ) -> Result<Vec<String>, TrishulError> {
         self.expect_kind(TokenKind::LBrace, "{")?;
+        // RFC 2578 / RFC 2580: an optional OBJECTS clause may be absent,
+        // but a present notification-reference list cannot be empty.
+        if notification_refs && self.check_kind(TokenKind::RBrace) {
+            return Err(self.error_here(&["notification member descriptor"], None));
+        }
         let mut items = Vec::new();
         while !self.at_eof() && !self.check_kind(TokenKind::RBrace) {
-            let (_, sym) = self.expect_symbol_name()?;
+            let (tok, sym) = self.expect_symbol_name()?;
+            if notification_refs {
+                self.check_notification_descriptor(&tok, &sym)?;
+            }
             self.module.referenced_symbols.insert(sym.clone());
             items.push(sym);
             if !self.handle_comma_or_rbrace(context)? {

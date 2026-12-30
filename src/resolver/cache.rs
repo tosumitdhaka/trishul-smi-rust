@@ -1,6 +1,6 @@
-//! Layer 4: Disk cache for compiled MIB modules (`JSON v2` + optional `postcard` binary cache).
+//! Layer 4: Disk cache for compiled MIB modules (`JSON` + optional `postcard` binary cache).
 //!
-//! Layout: `{cache_dir}/compiled/{name}.json` (and `{name}.bin` when `binary-cache` is enabled).
+//! Layout: `{cache_dir}/compiled-rust/{name}.json` (and `{name}.bin` when `binary-cache` is enabled).
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -31,7 +31,7 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Serialized cache entry stored on disk.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheEntry {
-    /// Cache format version (`CACHE_SCHEMA_VERSION == 2`).
+    /// Cache format version (`CACHE_SCHEMA_VERSION == 3`).
     pub cache_schema_version: u32,
     /// Lowercase SHA-256 hex digest of the raw MIB source bytes.
     pub source_fingerprint: String,
@@ -45,7 +45,7 @@ pub struct CacheEntry {
     pub module: MibModule,
 }
 
-/// Disk-backed cache for parsed [`MibModule`]s under `{cache_dir}/compiled/`.
+/// Disk-backed cache for parsed [`MibModule`]s under `{cache_dir}/compiled-rust/`.
 #[derive(Clone, Debug)]
 pub struct MibCache {
     root: PathBuf,
@@ -62,10 +62,33 @@ impl MibCache {
         }
     }
 
-    /// Returns the `{cache_dir}/compiled` directory path.
+    /// Returns the `{cache_dir}/compiled-rust` directory path.
     #[must_use]
     pub fn compiled_dir(&self) -> PathBuf {
-        self.root.join("compiled")
+        self.root.join("compiled-rust")
+    }
+
+    // The owner-selected root may be a link; the producer namespace beneath it must
+    // be a real directory. This is a cooperative cache, not a boundary against a
+    // process concurrently replacing directories it owns.
+    fn check_namespace(&self) -> Result<bool, TrishulError> {
+        let dir = self.compiled_dir();
+        let io_error = |err: std::io::Error| TrishulError::MibCache {
+            path: dir.clone(),
+            message: format!("cannot inspect producer cache directory: {err}"),
+        };
+        let meta = match fs::symlink_metadata(&dir) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(io_error(err)),
+        };
+        if !meta.is_dir() || is_redirected(&meta) {
+            return Err(TrishulError::MibCache {
+                path: dir,
+                message: "producer cache must be a real directory".into(),
+            });
+        }
+        Ok(true)
     }
 
     /// Returns the validated JSON cache file path for `name`.
@@ -96,7 +119,10 @@ impl MibCache {
     ///
     /// # Errors
     ///
-    /// Returns [`TrishulError::InvalidMibName`] if `name` fails security validation.
+    /// Returns [`TrishulError::InvalidMibName`] for an invalid key, or
+    /// [`TrishulError::MibCache`] if the producer directory or entry is
+    /// redirected, not the expected file kind, or cannot be inspected.
+    /// The resolver treats cache errors as misses; this direct API reports them.
     pub fn get(
         &self,
         name: &str,
@@ -104,18 +130,12 @@ impl MibCache {
         compile_mode: CompileMode,
         include_texts: bool,
     ) -> Result<Option<MibModule>, TrishulError> {
-        let Some(entry) = self.read_entry(name)? else {
-            return Ok(None);
-        };
-        if !self.is_entry_valid(
-            &entry,
+        self.read_matching(
+            name,
             Some(expected_fingerprint),
             compile_mode,
             include_texts,
-        ) {
-            return Ok(None);
-        }
-        Ok(Some(entry.module))
+        )
     }
 
     /// Looks up a cached module for offline fallback when a reader returns [`TrishulError::MibNotFound`].
@@ -125,20 +145,17 @@ impl MibCache {
     ///
     /// # Errors
     ///
-    /// Returns [`TrishulError::InvalidMibName`] if `name` fails security validation.
+    /// Returns [`TrishulError::InvalidMibName`] for an invalid key, or
+    /// [`TrishulError::MibCache`] if the producer directory or entry is
+    /// redirected, not the expected file kind, or cannot be inspected.
+    /// A resolver without source treats such an error as a cache miss.
     pub fn get_offline_fallback(
         &self,
         name: &str,
         compile_mode: CompileMode,
         include_texts: bool,
     ) -> Result<Option<MibModule>, TrishulError> {
-        let Some(entry) = self.read_entry(name)? else {
-            return Ok(None);
-        };
-        if !self.is_entry_valid(&entry, None, compile_mode, include_texts) {
-            return Ok(None);
-        }
-        Ok(Some(entry.module))
+        self.read_matching(name, None, compile_mode, include_texts)
     }
 
     /// Stores `module` in the disk cache using atomic temp-file + rename replacement.
@@ -181,10 +198,18 @@ impl MibCache {
     ) -> Result<(), TrishulError> {
         let json_target = self.json_path(name)?;
         let dir = self.compiled_dir();
-        fs::create_dir_all(&dir).map_err(|err| TrishulError::MibCache {
-            path: dir.clone(),
-            message: format!("failed to create cache directory: {err}"),
-        })?;
+        if !self.check_namespace()? {
+            fs::create_dir_all(&dir).map_err(|err| TrishulError::MibCache {
+                path: dir.clone(),
+                message: format!("failed to create cache directory: {err}"),
+            })?;
+            // A concurrent producer may have created the directory first.
+            self.check_namespace()?;
+        }
+
+        check_regular_entry(&json_target)?;
+        #[cfg(feature = "binary-cache")]
+        check_regular_entry(&self.bin_path(name)?)?;
 
         let entry = CacheEntry {
             cache_schema_version: CACHE_SCHEMA_VERSION,
@@ -212,22 +237,40 @@ impl MibCache {
         Ok(())
     }
 
-    fn read_entry(&self, name: &str) -> Result<Option<CacheEntry>, TrishulError> {
+    fn read_matching(
+        &self,
+        name: &str,
+        fingerprint: Option<&str>,
+        mode: CompileMode,
+        texts: bool,
+    ) -> Result<Option<MibModule>, TrishulError> {
+        validate_mib_name(name)?;
+        if !self.check_namespace()? {
+            return Ok(None);
+        }
         #[cfg(feature = "binary-cache")]
         {
             let bin_target = self.bin_path(name)?;
-            if let Ok(bytes) = fs::read(&bin_target)
+            if check_regular_entry(&bin_target)?
+                && let Ok(bytes) = fs::read(&bin_target)
                 && let Some(entry) = decode_binary_entry(&bytes)
+                && self.is_entry_valid(&entry, fingerprint, mode, texts)
             {
-                return Ok(Some(entry));
+                return Ok(Some(entry.module));
             }
         }
 
         let json_target = self.json_path(name)?;
+        if !check_regular_entry(&json_target)? {
+            return Ok(None);
+        }
         let Ok(bytes) = fs::read(&json_target) else {
             return Ok(None);
         };
-        Ok(serde_json::from_slice::<CacheEntry>(&bytes).ok())
+        Ok(serde_json::from_slice::<CacheEntry>(&bytes)
+            .ok()
+            .filter(|entry| self.is_entry_valid(entry, fingerprint, mode, texts))
+            .map(|entry| entry.module))
     }
 
     fn is_entry_valid(
@@ -237,7 +280,9 @@ impl MibCache {
         compile_mode: CompileMode,
         include_texts: bool,
     ) -> bool {
-        if entry.cache_schema_version != CACHE_SCHEMA_VERSION {
+        if entry.cache_schema_version != CACHE_SCHEMA_VERSION
+            || validate_mib_name(&entry.module.name).is_err()
+        {
             return false;
         }
         if entry.compile_mode != compile_mode || entry.include_texts != include_texts {
@@ -258,6 +303,34 @@ impl MibCache {
         let max_age_secs = self.ttl_days.saturating_mul(SECS_PER_DAY);
         current_epoch_secs().saturating_sub(cached_at_epoch_secs) > max_age_secs
     }
+}
+
+// Reject special files/links before reading or replacing producer-owned entries.
+fn check_regular_entry(path: &Path) -> Result<bool, TrishulError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !is_redirected(&meta) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(_) => Err(TrishulError::MibCache {
+            path: path.to_owned(),
+            message: "cache entry must be a regular file".into(),
+        }),
+        Err(err) => Err(TrishulError::MibCache {
+            path: path.to_owned(),
+            message: format!("cannot inspect cache entry: {err}"),
+        }),
+    }
+}
+
+#[cfg(windows)]
+fn is_redirected(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // FILE_ATTRIBUTE_REPARSE_POINT, including junctions and directory symlinks.
+    meta.file_attributes() & 0x0400 != 0
+}
+
+#[cfg(not(windows))]
+fn is_redirected(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
 }
 
 #[cfg(feature = "binary-cache")]

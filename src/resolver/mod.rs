@@ -175,14 +175,17 @@ impl<'a> MibResolver<'a> {
 
                         if from_cache {
                             cached_modules.insert(declared.clone());
-                        } else if let Some(cache) = &self.cache {
-                            let _ = cache.put(
-                                &declared,
-                                &module,
-                                &fingerprint,
-                                self.compile_mode,
-                                self.include_texts,
-                            );
+                        } else {
+                            cached_modules.remove(&declared);
+                            if let Some(cache) = &self.cache {
+                                let _ = cache.put(
+                                    &declared,
+                                    &module,
+                                    &fingerprint,
+                                    self.compile_mode,
+                                    self.include_texts,
+                                );
+                            }
                         }
 
                         source_paths.insert(declared.clone(), origin);

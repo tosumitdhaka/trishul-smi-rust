@@ -20,7 +20,7 @@ Layer 5: JSON IR v1.1 Emitter & Sidecars (src/output/{mod,json_fmt,sidecar}.rs)
    ▼
 Layer 4: Dependency Graph, OID Resolver & Cache (src/resolver/{mod,dependency,oid_resolver,cache}.rs)
    │     BFS import closure, bounded rayon parallel parsing, Kahn min-heap topo sort,
-   │     Tarjan SCC cycle detection, O(N) BFS OID resolution, SHA-256/TTL JSON v2 + postcard cache
+   │     Tarjan SCC cycle detection, O(N) BFS OID resolution, SHA-256/TTL JSON v3 + postcard cache
    ▼
 Layer 3: Hardened Readers (src/reader/{mod,file_reader,zip_reader,http_reader}.rs)
    │     MibReader trait, ReaderChain, FileReader, ZipReader, HttpReader, built-in SHA-256
@@ -38,7 +38,7 @@ Layer 1: Core Types, Config, Constants & Errors (src/model.rs, src/config.rs, sr
 
 1. **Layer 1 — Core Types, Config, Constants & Errors**
    - Defines all serializable IR/AST models (`MibModule`, `MibObject`, `MibType`, `ClosureContext`, `Span` (8 bytes), `CompileMode`, `MibLanguage`, `ValidationResult`, `CompileResult`).
-   - Encodes the 10 `BASE_MIBS` and 21 `WELL_KNOWN_OIDS` roots, `JSON_IR_SCHEMA_VERSION = "1.1"`, `GENERATED_BY = "trishul-smi"`, `CACHE_SCHEMA_VERSION = 2`, and `REPRODUCIBLE_GENERATED_AT`.
+   - Encodes the 10 `BASE_MIBS` and 21 `WELL_KNOWN_OIDS` roots, `JSON_IR_SCHEMA_VERSION = "1.1"`, `GENERATED_BY = "trishul-smi"`, `CACHE_SCHEMA_VERSION = 3`, and `REPRODUCIBLE_GENERATED_AT`.
    - Provides `CompilerConfig` validation and input validators (`validate_mib_name`, `validate_url`, `validate_source_url`), plus `#[non_exhaustive]` `TrishulError` (`Clone + Send + Sync`).
 
 2. **Layer 2 — Lexer, Preprocessor, Sniffer & Recursive-Descent Parser**
@@ -57,7 +57,7 @@ Layer 1: Core Types, Config, Constants & Errors (src/model.rs, src/config.rs, sr
    - **`MibResolver`:** Discovers the full transitive `IMPORTS` closure via deterministic BFS waves (parsed in parallel with `rayon` when `feature = "parallel"` is enabled and `jobs != Some(1)`), reconciles misnamed-file aliases, and records non-base missing modules without aborting.
    - **`dependency.rs`:** Builds the alias-reconciled dependency graph, runs deterministic Kahn's min-heap topological sort (`BinaryHeap<Reverse<String>>`), and detects multi-node cycles and self-loops via Tarjan's SCC algorithm (emitting warnings rather than aborting).
    - **`oid_resolver.rs`:** Resolves all object and notification OIDs in **O(N)** time via BFS parent-chain propagation with 4-tier parent precedence (1. local module → 2. explicit `IMPORTS` → 3. 21 `WELL_KNOWN_OIDS` → 4. unique closure provider, warning on ambiguity), SMIv1 `TRAP-TYPE` rules (`snmpTraps.<n>` vs `<enterprise>.0.<n>`), and O(N) OID parent-cycle detection.
-   - **`MibCache` (`cache.rs`):** Disk cache at `{cache_dir}/compiled/{name}.json` (plus `{name}.bin` with `TSMIBIN\0` magic + schema version when `feature = "binary-cache"` is enabled). Validates schema version (`2`), SHA-256 `source_fingerprint`, `compile_mode`, `include_texts`, and `ttl_days`, with atomic temp-file + rename writes and offline fallback strictly on `MibNotFound` (never on `Network` errors).
+   - **`MibCache` (`cache.rs`):** Disk cache at `{cache_dir}/compiled-rust/{name}.json` (plus `{name}.bin` with `TSMIBIN\0` magic + schema version when `feature = "binary-cache"` is enabled). Validates schema version (`3`), SHA-256 `source_fingerprint`, `compile_mode`, `include_texts`, and `ttl_days`, with atomic temp-file + rename writes and offline fallback strictly on `MibNotFound` (never on `Network` errors).
 
 5. **Layer 5 — JSON IR Schema 1.1 Emitter & Sidecars**
    - `JsonFormatter` + `CompactIntArrayFormatter` emit deterministic Schema 1.1 JSON with single-line `oid_path` arrays, TC-chain enum resolution, SMI-to-ISO date conversion, structural `nodetype` derivation (`table`/`row`/`column`/`scalar`/`notification`), and atomic file writes (with Windows sharing-violation rename retries).
