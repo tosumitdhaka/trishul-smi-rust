@@ -520,15 +520,29 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    // Count only clauses consumed by the grammar. On repeated SYNTAX/DEFVAL,
+    // retain legacy warnings at their original positions; strict mode reports
+    // the first formerly provisional token. Normal nonempty clauses are unchanged.
+    fn revoke_empty_defaults(&mut self, first: usize) -> Result<(), TrishulError> {
+        if let Some((_, tok, _)) = self.pending_empty_defaults.get(first) {
+            let tok = *tok;
+            self.pending_empty_defaults.truncate(first);
+            if self.mode == CompileMode::Strict {
+                self.check_radix_literal(&tok)?;
+            }
+        }
+        Ok(())
+    }
+
     fn parse_object_default(
         &mut self,
         obj: &MibObject,
-        duplicate_syntax: bool,
+        ambiguous_default: bool,
     ) -> Result<String, TrishulError> {
         // Only a single *zero-digit* radix literal directly inside the OBJECT-TYPE
         // DEFVAL braces is an empty-octet spelling. Nested, numeric, whitespace
         // and VARIATION/generic/constraint paths keep their original rules.
-        if !duplicate_syntax
+        if !ambiguous_default
             && self.check_kind(TokenKind::LBrace)
             && let Some(tok) = self.peek_n(1).copied()
             && matches!(tok.kind, TokenKind::HexString | TokenKind::BinString)
@@ -1045,22 +1059,12 @@ impl<'a> Parser<'a> {
         };
 
         let first_pending = self.pending_empty_defaults.len();
-        let mut duplicate_syntax = false;
+        let mut ambiguous_default = false;
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(Keyword::Syntax) {
                 if obj.syntax.is_some() {
-                    // Count only clauses actually consumed by the grammar; never
-                    // rescan tokens inside tags, constraints or nested defaults.
-                    duplicate_syntax = true;
-                    if let Some((_, tok, _)) = self.pending_empty_defaults.get(first_pending) {
-                        let tok = *tok;
-                        self.pending_empty_defaults.truncate(first_pending);
-                        if self.mode == CompileMode::Strict {
-                            self.check_radix_literal(&tok)?;
-                        }
-                        // In permissive mode keep original warnings for every
-                        // revoked candidate in the order they were recorded.
-                    }
+                    ambiguous_default = true;
+                    self.revoke_empty_defaults(first_pending)?;
                 }
                 let parsed = self.parse_type_expr(&name)?;
                 obj.syntax = Some(parsed.syntax_text);
@@ -1087,7 +1091,11 @@ impl<'a> Parser<'a> {
                 obj.augments = Some(target);
                 self.expect_kind(TokenKind::RBrace, "}")?;
             } else if self.eat_keyword(Keyword::Defval) {
-                obj.defval = Some(self.parse_object_default(&obj, duplicate_syntax)?);
+                if obj.defval.is_some() {
+                    ambiguous_default = true;
+                    self.revoke_empty_defaults(first_pending)?;
+                }
+                obj.defval = Some(self.parse_object_default(&obj, ambiguous_default)?);
             } else {
                 return Err(self.error_here(
                     &[

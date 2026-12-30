@@ -229,6 +229,15 @@ fn ambiguous_syntax_does_not_grant_empty_octets() {
             )
             .replace("DEFVAL { ''H }", "DEFVAL { ''H } SYNTAX INTEGER"),
     );
+    cases.push(start.replace("DEFVAL { ''H }", "DEFVAL { '00'H } DEFVAL { ''H }"));
+    cases.push(start.replace("DEFVAL { ''H }", "DEFVAL { ''H } DEFVAL { '00'H }"));
+    assert!(
+        parse_mib(
+            &start.replace("DEFVAL { ''H }", "DEFVAL { '00'H } DEFVAL { '01'H }"),
+            CompileMode::Strict
+        )
+        .is_ok()
+    );
     for text in cases {
         assert!(parse_mib(&text, CompileMode::Strict).is_err(), "{text}");
         assert!(
