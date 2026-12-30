@@ -61,6 +61,8 @@ See [**docs/architecture.md**](docs/architecture.md) for the full 7-layer breakd
 
 ## Benchmarks
 
+The unreleased candidate uses a private Rust cache namespace. See the [cache upgrade notes](docs/cli.md#shared-source-cache-network--parser-flags) before an offline rollout.
+
 All benchmarks execute strictly **apples-to-apples within the same ecosystem** under identical constrained resources (**1 vCPU core** via `taskset -c 0`, **512 MiB** virtual address-space cap via `prlimit`, 100% offline) on `Intel(R) Xeon(R) 6985P-C` (`rustc 1.100.1 --release`, `Python 3.11.2`).
 
 ### Native Rust Crate & `tsmi` CLI vs Same-Ecosystem Flagbearers (`v0.1.1`)

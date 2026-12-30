@@ -49,12 +49,18 @@ The following flags are accepted by both `tsmi compile` and `tsmi lint`:
 
 *\*\*Default cache directory resolution:* Uses `$HOME/.cache/trishul-smi` on Unix/macOS or `%USERPROFILE%\.cache\trishul-smi` on Windows. If neither environment variable is set or both are empty, caching defaults to disabled (`None`).
 
-**Cache upgrade:** The Rust CLI and Rust-backed Python extension now store entries under
+**Cache upgrade (unreleased candidate):** The Rust CLI and Rust-backed Python extension now store entries under
 `<cache-dir>/compiled-rust/` (cache schema 3); public JSON IR is still schema 1.1.
 Pass the **root**, not a producer subdirectory. Neither the old `compiled/` nor the
 Python producer's entries are read, removed, or migrated. Recompile once with each
 required parser mode and the source files available before going offline; a cache
-entry only serves its recorded mode/text options. The cache is not a MIB backup.
+entry only serves its recorded mode/text options. Use a fresh output directory;
+check each requested status, missing dependencies, and expected numeric OIDs
+before switching consumers. Old outputs can remain from an earlier successful
+run. If both programs are still old, keep separate cache roots. The cache is not
+a MIB backup. With binary caching enabled, an eligible native binary entry is
+preferred; offline lookup cannot prove source freshness when a separately written
+JSON entry is also eligible. Re-prime from known sources when switching builds.
 The Rust-backed Python `compile_modules` disables caching for `None` or `""`;
 the CLI's omitted flag still chooses its platform default. An owner-selected root
 may be linked, but the producer subdirectory and entries must not redirect elsewhere.
