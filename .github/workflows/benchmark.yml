@@ -1,0 +1,102 @@
+name: Hosted Rust benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Previous stable release, version tag, or full canonical commit
+        default: previous
+        required: true
+        type: string
+      candidate:
+        description: Current commit (auto), version tag, or full reviewed canonical commit
+        default: auto
+        required: true
+        type: string
+      profile:
+        description: Smoke is descriptive; full runs all fixed panels
+        default: smoke
+        type: choice
+        options: [smoke, full]
+  schedule:
+    - cron: '37 3 * * 3'
+  push:
+    branches: [main]
+    paths: ['**/*.rs', 'Cargo.*', '**/Cargo.toml', 'tests/fixtures/**', 'benchmarks/ci/**', '.github/workflows/benchmark.yml']
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['**/*.rs', 'Cargo.*', '**/Cargo.toml', 'tests/fixtures/**', 'benchmarks/ci/**', '.github/workflows/benchmark.yml']
+permissions:
+  contents: read
+concurrency:
+  group: rust-smi-bench-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # pinned v6
+        with:
+          persist-credentials: false
+      - name: Offline protocol and adapter unit tests (no timing)
+        run: python3 -I -m unittest discover -s benchmarks/ci -p 'test_*.py'
+
+  compare:
+    name: Compare immutable Rust revisions (informational)
+    needs: contract
+    if: >-
+      github.repository == 'tosumitdhaka/trishul-smi-rust' &&
+      github.run_attempt == 1 &&
+      ((github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out trusted harness (base revision for ordinary PR smoke)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # pinned v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Locate the trusted harness
+        id: harness
+        shell: bash
+        run: |
+          if test -f benchmarks/ci/hosted_rust.py; then
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "HOLD: the trusted base does not contain the benchmark harness; nothing measured." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Install pinned build toolchain (no repository code or cache)
+        if: steps.harness.outputs.ready == 'yes'
+        run: rustup toolchain install 1.88.0 --profile minimal --no-self-update
+      - name: Same-VM comparison; setup/build and measurement are separate
+        if: steps.harness.outputs.ready == 'yes'
+        env:
+          BENCH_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          BASELINE: ${{ inputs.baseline || 'previous' }}
+          CANDIDATE: ${{ inputs.candidate || 'auto' }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PROFILE: ${{ inputs.profile || 'smoke' }}
+        run: |
+          /usr/bin/python3 -I benchmarks/ci/hosted_rust.py --default-sha "$CANDIDATE_SHA" \
+            --baseline "$BASELINE" --candidate "$CANDIDATE" --profile "$PROFILE" --out "$RUNNER_TEMP/trishul-results"
+      - name: Display bounded benchmark result
+        if: always() && steps.harness.outputs.ready == 'yes'
+        shell: bash
+        run: |
+          # Never insert candidate-controlled Markdown, logs or source strings into the job summary.
+          /usr/bin/python3 -I benchmarks/ci/report_status.py "$RUNNER_TEMP/trishul-results" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain receipts (including holds)
+        if: always() && steps.harness.outputs.ready == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # pinned v7
+        with:
+          name: rust-bench-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trishul-results/
+          retention-days: 30
+          if-no-files-found: warn
