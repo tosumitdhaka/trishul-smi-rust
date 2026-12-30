@@ -74,6 +74,8 @@ whitespace-only and nested literals, and `VARIATION` keep their prior behavior.
 In notification declarations and the `OBJECTS` / `NOTIFICATIONS` member lists,
 uppercase-initial vendor descriptors require permissive mode; it preserves their
 spelling and records a warning. Reserved words are not descriptors in either mode.
+If either notification list is present, supply at least one member; omit the optional
+`OBJECTS` clause rather than writing `OBJECTS {}`.
 
 > **Note on disabled Cargo features:** If `tsmi` is compiled without `zip`, `http`, or `watch`, passing `--mib-zip`, `--online`/`--source`, or `--watch` prints a clear rebuild hint and exits with code `2` (`EXIT_USAGE`).
 

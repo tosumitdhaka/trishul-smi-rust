@@ -1873,6 +1873,11 @@ impl<'a> Parser<'a> {
         notification_refs: bool,
     ) -> Result<Vec<String>, TrishulError> {
         self.expect_kind(TokenKind::LBrace, "{")?;
+        // RFC 2578 / RFC 2580: an optional OBJECTS clause may be absent,
+        // but a present notification-reference list cannot be empty.
+        if notification_refs && self.check_kind(TokenKind::RBrace) {
+            return Err(self.error_here(&["notification member descriptor"], None));
+        }
         let mut items = Vec::new();
         while !self.at_eof() && !self.check_kind(TokenKind::RBrace) {
             let (tok, sym) = self.expect_symbol_name()?;

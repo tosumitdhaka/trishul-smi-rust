@@ -207,3 +207,26 @@ fn ambiguous_syntax_does_not_grant_empty_octets() {
         );
     }
 }
+
+#[test]
+fn present_notification_lists_require_at_least_one_reference() {
+    for (kind, clause) in [
+        ("NOTIFICATION-TYPE", "OBJECTS"),
+        ("NOTIFICATION-GROUP", "NOTIFICATIONS"),
+    ] {
+        for mode in MODES {
+            let src = format!(
+                "P-MIB DEFINITIONS ::= BEGIN\nn {kind} {clause} {{}} STATUS current DESCRIPTION \"x\" ::= {{ iso 3 }}\nEND"
+            );
+            assert!(parse_mib(&src, mode).is_err());
+        }
+    }
+    for mode in MODES {
+        for src in [
+            "n NOTIFICATION-TYPE STATUS current DESCRIPTION \"x\" ::= { iso 3 }",
+            "g OBJECT-GROUP OBJECTS {} STATUS current DESCRIPTION \"x\" ::= { iso 3 }",
+        ] {
+            assert!(parse_mib(&format!("P-MIB DEFINITIONS ::= BEGIN\n{src}\nEND"), mode).is_ok());
+        }
+    }
+}
