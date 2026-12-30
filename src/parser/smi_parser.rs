@@ -156,6 +156,11 @@ fn accepts_empty_octets(
         if name == "OCTET STRING" {
             break true;
         }
+        // A reserved primitive base cannot be redefined as a byte string by a
+        // malformed local assignment with that spelling.
+        if Keyword::from_bytes(name.as_bytes()).is_some() || name.contains(' ') {
+            break false;
+        }
         if let Some(result) = memo.get(name) {
             break *result;
         }
@@ -163,7 +168,8 @@ fn accepts_empty_octets(
             break false;
         }
         if let Some(def) = module.types.get(name) {
-            if sizes_admit_zero(&def.constraints)
+            if def.enums.is_empty()
+                && sizes_admit_zero(&def.constraints)
                 && let Some(base) = &def.base_type
             {
                 name = base;
@@ -506,7 +512,12 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn parse_object_default(&mut self, obj: &MibObject) -> Result<String, TrishulError> {
+    fn parse_object_default(
+        &mut self,
+        obj: &MibObject,
+        definition_start: usize,
+        single_syntax: &mut Option<bool>,
+    ) -> Result<String, TrishulError> {
         // Only a single *zero-digit* radix literal directly inside the OBJECT-TYPE
         // DEFVAL braces is an empty-octet spelling. Nested, numeric, whitespace
         // and VARIATION/generic/constraint paths keep their original rules.
@@ -515,8 +526,16 @@ impl<'a> Parser<'a> {
             && matches!(tok.kind, TokenKind::HexString | TokenKind::BinString)
             && tok.radix_digits().is_some_and(<[u8]>::is_empty)
             && self.peek_n(2).is_some_and(|t| t.kind == TokenKind::RBrace)
+            && obj.enums.is_empty()
             && sizes_admit_zero(&obj.constraints)
             && let Some(syntax) = &obj.syntax
+            // The regular parser tolerates duplicate clauses. Only grant this
+            // special case to a single unambiguous SYNTAX; inspect the macro once
+            // and only when a true-empty candidate needs it. A later replacement
+            // cannot retroactively turn an accepted octet default into an INTEGER.
+            && *single_syntax.get_or_insert_with(|| self.tokens[definition_start..]
+                .iter().take_while(|t| t.kind != TokenKind::Assign)
+                .filter(|t| t.kind == TokenKind::Keyword(Keyword::Syntax)).take(2).count() == 1)
         {
             self.pos += 3;
             if syntax != "OCTET STRING" {
@@ -1026,6 +1045,8 @@ impl<'a> Parser<'a> {
             ..Default::default()
         };
 
+        let definition_start = self.pos;
+        let mut single_syntax = None;
         while !self.at_eof() && !self.check_kind(TokenKind::Assign) {
             if self.eat_keyword(Keyword::Syntax) {
                 let parsed = self.parse_type_expr(&name)?;
@@ -1053,7 +1074,8 @@ impl<'a> Parser<'a> {
                 obj.augments = Some(target);
                 self.expect_kind(TokenKind::RBrace, "}")?;
             } else if self.eat_keyword(Keyword::Defval) {
-                obj.defval = Some(self.parse_object_default(&obj)?);
+                obj.defval =
+                    Some(self.parse_object_default(&obj, definition_start, &mut single_syntax)?);
             } else {
                 return Err(self.error_here(
                     &[

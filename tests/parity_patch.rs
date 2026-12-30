@@ -168,3 +168,42 @@ fn missing_ambiguous_or_shadowed_standard_import_is_not_assumed() {
         );
     }
 }
+
+#[test]
+fn ambiguous_syntax_does_not_grant_empty_octets() {
+    let start = object_source("", "OCTET STRING", "''H");
+    // This patch doesn't introduce general duplicate-clause validation.
+    let ordinary = start
+        .replace("''H", "'00'H")
+        .replace("DEFVAL", "SYNTAX OCTET STRING DEFVAL");
+    assert!(parse_mib(&ordinary, CompileMode::Strict).is_ok());
+    let mut cases = vec![
+        start.replace("SYNTAX OCTET STRING", "SYNTAX INTEGER SYNTAX OCTET STRING"),
+        start.replace("DEFVAL { ''H }", "DEFVAL { ''H } SYNTAX INTEGER"),
+        start.replace(
+            "DEFVAL { ''H }",
+            "DEFVAL { ''H } SYNTAX OCTET STRING (SIZE (1..8))",
+        ),
+        object_source("", "OCTET STRING { vendor(1) }", "''H"),
+        object_source("Bytes ::= OCTET STRING { vendor(1) }", "Bytes", "''H"),
+        object_source(
+            "INTEGER ::= OCTET STRING\nAlias ::= INTEGER",
+            "Alias",
+            "''H",
+        ),
+    ];
+    cases.push(
+        object_source("Bytes ::= OCTET STRING", "Bytes", "''H")
+            .replace("DEFVAL { ''H }", "DEFVAL { ''H } SYNTAX INTEGER"),
+    );
+    for text in cases {
+        assert!(parse_mib(&text, CompileMode::Strict).is_err(), "{text}");
+        assert!(
+            parse_mib(&text, CompileMode::Permissive)
+                .unwrap()
+                .parser_warnings
+                .iter()
+                .any(|w| w.contains("empty hex/binary literal"))
+        );
+    }
+}
