@@ -49,6 +49,26 @@ The following flags are accepted by both `tsmi compile` and `tsmi lint`:
 
 *\*\*Default cache directory resolution:* Uses `$HOME/.cache/trishul-smi` on Unix/macOS or `%USERPROFILE%\.cache\trishul-smi` on Windows. If neither environment variable is set or both are empty, caching defaults to disabled (`None`).
 
+**Cache upgrade:** The Rust CLI and Rust-backed Python extension now store entries under
+`<cache-dir>/compiled-rust/` (cache schema 3); public JSON IR is still schema 1.1.
+Pass the **root**, not a producer subdirectory. Neither the old `compiled/` nor the
+Python producer's entries are read, removed, or migrated. Recompile once with each
+required parser mode and the source files available before going offline; a cache
+entry only serves its recorded mode/text options. The cache is not a MIB backup.
+The Rust-backed Python `compile_modules` disables caching for `None` or `""`;
+the CLI's omitted flag still chooses its platform default. An owner-selected root
+may be linked, but the producer subdirectory and entries must not redirect elsewhere.
+
+**Parser compatibility:** A true zero-digit hexadecimal or binary spelling such as
+`''H` is an empty string in an `OBJECT-TYPE` default when its octet syntax permits
+size zero (RFC 2578 §7.9). This includes local octet types and the unambiguously
+imported standard `DisplayString FROM SNMPv2-TC`. A source-only parse does not
+guess an arbitrary remote textual convention's base type. Numeric defaults,
+whitespace-only and nested literals, and `VARIATION` keep their prior behavior.
+In notification declarations and the `OBJECTS` / `NOTIFICATIONS` member lists,
+uppercase-initial vendor descriptors require permissive mode; it preserves their
+spelling and records a warning. Reserved words are not descriptors in either mode.
+
 > **Note on disabled Cargo features:** If `tsmi` is compiled without `zip`, `http`, or `watch`, passing `--mib-zip`, `--online`/`--source`, or `--watch` prints a clear rebuild hint and exits with code `2` (`EXIT_USAGE`).
 
 ---

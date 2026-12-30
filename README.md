@@ -50,7 +50,7 @@ flowchart LR
     R --> L["SIMD Lexer &\nMACRO Preprocessor"]
     L --> P["Recursive-Descent Parser\n(Strict / Permissive)"]
     P --> D["BFS Import Closure &\nO(N) OID Resolver"]
-    D --> C["Disk Cache\n(JSON v2 / Postcard)"]
+    D --> C["Disk Cache\n(JSON v3 / Postcard)"]
     D --> O1["JSON IR v1.1\n+ manifest & oid_index"]
     D --> O2["12-Rule Linter\n(Text · JSON · SARIF 2.1.0)"]
     O1 --> I["Interfaces\n(tsmi CLI · Rust API · PyO3)"]
@@ -253,7 +253,7 @@ See [**docs/json-bundles.md**](docs/json-bundles.md) for the complete schema, `m
 | `parallel` | Yes | Parallel MIB wave parsing via `rayon` (`--jobs`). |
 | `watch` | Yes | Debounced polling watch mode via `MibWatcher` (`--watch`). |
 | `http` | No | Hardened HTTP/HTTPS MIB fetching via `HttpReader` (`--online`, `--source`) with SSRF DNS pinning. |
-| `binary-cache` | No | Compact `postcard` binary disk caching alongside JSON v2 cache entries. |
+| `binary-cache` | No | Compact `postcard` binary disk caching alongside JSON v3 cache entries. |
 | `full` | No | Enables all features (`cli`, `zip`, `parallel`, `watch`, `http`, `binary-cache`). |
 
 ## Security & Hardening
