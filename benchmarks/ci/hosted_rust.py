@@ -414,6 +414,21 @@ def run(a, out):
         # bench_refs emits a typed HOLD receipt on ordinary resolution failures too.
         if refs.is_file() and not refs.is_symlink() and refs.stat().st_size <= 65536:
             shutil.copyfile(refs, out / "refs.json")
+    # One-shot only: the canonical resolver must attest a currently published
+    # stable baseline, not merely a reachable version tag.
+    launch_refs = json.loads(refs.read_text())
+    release = launch_refs["baseline"]
+    check(
+        launch_refs["repo"] == REPO
+        and launch_refs["candidate"]["sha"] == "12d8ed51871b58940cbe2d86f0f5fbab34ecc3c9"
+        and release["sha"] == "ebd7e975f9b5c1a30745dee707815c9571b47de1"
+        and release["tag"] == "v0.1.2"
+        and type(release.get("release_id")) is int
+        and release["release_id"] > 0
+        and isinstance(release.get("published_at"), str)
+        and bool(release["published_at"]),
+        "one-shot published baseline/candidate identity not established",
+    )
     cmd("/usr/bin/python3", "-I", tr / "rust_stage.py", repo, refs, s, timeout=1100)
     meta = json.loads((s / "builds.json").read_text())
     shutil.copyfile(s / "builds.json", out / "staged-sources.json")

@@ -1,31 +1,7 @@
-name: Hosted Rust benchmark
+name: One-shot Rust v0.1.2 vs reviewed parity candidate
 on:
-  workflow_dispatch:
-    inputs:
-      baseline:
-        description: Previous stable release, version tag, or full canonical commit
-        default: previous
-        required: true
-        type: string
-      candidate:
-        description: Current commit (auto), version tag, or full reviewed canonical commit
-        default: auto
-        required: true
-        type: string
-      profile:
-        description: Smoke is descriptive; full runs all fixed panels
-        default: smoke
-        type: choice
-        options: [smoke, full]
-  schedule:
-    - cron: '37 3 * * 3'
   push:
-    branches: [main]
-    paths: ['**/*.rs', 'Cargo.*', '**/Cargo.toml', 'tests/fixtures/**', 'benchmarks/ci/**', '.github/workflows/benchmark.yml']
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['**/*.rs', 'Cargo.*', '**/Cargo.toml', 'tests/fixtures/**', 'benchmarks/ci/**', '.github/workflows/benchmark.yml']
+    branches: ['bench/rust-smi-v012-pr27-20261231t0614z']
 permissions:
   contents: read
 concurrency:
@@ -34,6 +10,15 @@ concurrency:
 
 jobs:
   contract:
+    if: >-
+      github.repository == 'tosumitdhaka/trishul-smi-rust' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/bench/rust-smi-v012-pr27-20261231t0614z' &&
+      github.run_attempt == 1 &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -48,18 +33,20 @@ jobs:
     needs: contract
     if: >-
       github.repository == 'tosumitdhaka/trishul-smi-rust' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/bench/rust-smi-v012-pr27-20261231t0614z' &&
       github.run_attempt == 1 &&
-      ((github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
-       (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Check out trusted harness (base revision for ordinary PR smoke)
+      - name: Check out exact one-use branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # pinned v6
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -67,10 +54,16 @@ jobs:
         id: harness
         shell: bash
         run: |
-          if test -f benchmarks/ci/hosted_rust.py; then
+          # Only the reviewed harness parent, immutable tag, and exact reviewed
+          # same-repository parity candidate are authorized for this launch.
+          if test -f benchmarks/ci/hosted_rust.py &&
+             test "$(git rev-parse HEAD^)" = 4db37e0865cce0915dc8e818f4c8092f70dde35c &&
+             test "$(git rev-parse 'refs/tags/v0.1.2^{commit}')" = ebd7e975f9b5c1a30745dee707815c9571b47de1 &&
+             test "$(git rev-parse refs/remotes/origin/fix/rust-smi-native-parity)" = 12d8ed51871b58940cbe2d86f0f5fbab34ecc3c9; then
             echo "ready=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "HOLD: the trusted base does not contain the benchmark harness; nothing measured." >> "$GITHUB_STEP_SUMMARY"
+            echo "HOLD: the immutable launch inputs cannot be established; nothing measured." >> "$GITHUB_STEP_SUMMARY"
+            exit 3
           fi
       - name: Install pinned build toolchain (no repository code or cache)
         if: steps.harness.outputs.ready == 'yes'
@@ -79,10 +72,10 @@ jobs:
         if: steps.harness.outputs.ready == 'yes'
         env:
           BENCH_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          BASELINE: ${{ inputs.baseline || 'previous' }}
-          CANDIDATE: ${{ inputs.candidate || 'auto' }}
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          PROFILE: ${{ inputs.profile || 'smoke' }}
+          BASELINE: 'v0.1.2'
+          CANDIDATE: '12d8ed51871b58940cbe2d86f0f5fbab34ecc3c9'
+          CANDIDATE_SHA: '12d8ed51871b58940cbe2d86f0f5fbab34ecc3c9'
+          PROFILE: 'full'
         run: |
           /usr/bin/python3 -I benchmarks/ci/hosted_rust.py --default-sha "$CANDIDATE_SHA" \
             --baseline "$BASELINE" --candidate "$CANDIDATE" --profile "$PROFILE" --out "$RUNNER_TEMP/trishul-results"
